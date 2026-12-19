@@ -15,7 +15,7 @@ Code layout (hexagonal):
 - `domain/`: the Trader and the ports (interfaces) the core needs.
 - `services/`: the application services, behind every inbound adapter.
 - `adapters/inbound/`: what drives the core (the FastAPI web API).
-- `adapters/outbound/`: what the core drives, one implementation per port (SQLite Store, secrets files, system clock).
+- `adapters/outbound/`: what the core drives, one implementation per port (SQLite Store, secrets files, system clock, Claude Code Harness).
 - `config/`: settings, the single-worker guard and the Trader folder template.
 
 keelx refuses to start with more than one worker (`--workers` or `WEB_CONCURRENCY`): a second worker would fire every Alarm twice.
@@ -41,6 +41,17 @@ curl -X POST localhost:8000/traders -H 'content-type: application/json' \
 ```
 
 This builds `traders/swing/` from the template (`trader.toml`, `persona.md`, `notes.md`, `salient.md`, `wiki/index.md`, `dream.md`) and stores the Alpaca keys under `secrets/`, outside the Trader's folder. Edit the persona and settings as files. `GET /traders` and `GET /traders/{id}` never return credentials.
+
+### Nudging a Trader and reading its reply
+
+```sh
+curl -X POST localhost:8000/traders/swing/nudges -H 'content-type: application/json' \
+  -d '{"message": "How is the market looking?"}'      # 202 {"id": "<nudge id>"}
+curl localhost:8000/traders/swing/sessions           # the Trader's sessions, oldest first
+curl localhost:8000/sessions/<session id>            # status, outcome, final_reply, error, nudge_ids
+```
+
+A Nudge wakes the Trader in a session of the `claude` command (installed and logged in on the same machine), run headless in the Trader's folder. A Trader runs one session at a time: Nudges sent during a session are delivered together in its next Wake. A session that fails or runs past `session_timeout_minutes` (in `trader.toml`) drops its batch, without retry; the failure is recorded on the session. Each session's transcript is kept twice, under `logs/<trader id>/sessions/<session id>/`: `raw.log` (the harness's own output) and `transcript.json` (the harness-independent keelx transcript).
 
 ## Tests
 

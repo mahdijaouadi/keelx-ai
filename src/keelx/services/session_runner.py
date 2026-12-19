@@ -1,0 +1,168 @@
+"""The session runner: turns each Trader's pending Nudges into Wake sessions.
+
+A Trader runs one session at a time. Nudges that arrive while it is in a
+session stay pending and are delivered together in its next Wake, once the
+session ends. A session that crashes or times out drops its batch: the failure
+is recorded on the Session and logged, and nothing is retried.
+
+In the server, `start()` runs a dispatch loop on a background thread and each
+session on its own thread. Tests call `run_until_idle()` instead, which runs
+sessions one after another on the calling thread.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import uuid
+from dataclasses import replace
+
+from keelx.domain.harness import HarnessRequest, HarnessResult
+from keelx.domain.ports import Clock, Harness, Store
+from keelx.domain.wake import Nudge, Session
+
+from .trader_config import load_trader_config
+from .traders import TraderService
+from .transcripts import TranscriptFiles
+from .wake_input import build_wake_input
+
+logger = logging.getLogger("keelx.sessions")
+
+Wake = tuple[Session, tuple[Nudge, ...]]
+
+
+class SessionRunner:
+    def __init__(
+        self,
+        *,
+        store: Store,
+        harness: Harness,
+        clock: Clock,
+        traders: TraderService,
+        transcripts: TranscriptFiles,
+    ) -> None:
+        self._store = store
+        self._harness = harness
+        self._clock = clock
+        self._traders = traders
+        self._transcripts = transcripts
+        self._claim_lock = threading.Lock()
+        self._work = threading.Event()
+        self._stopping = threading.Event()
+        self._loop: threading.Thread | None = None
+
+    def notify(self) -> None:
+        """New work may be pending: wake the dispatch loop."""
+        self._work.set()
+
+    def run_until_idle(self) -> None:
+        """Run every startable Wake on this thread until none is left."""
+        while wakes := self._claim_wakes():
+            for wake in wakes:
+                self._run(wake)
+
+    def recover(self) -> None:
+        """Record sessions left running by a server that stopped as failed, so
+        their Traders can wake again. Their batches are dropped."""
+        for session in self._store.sessions.fail_all_running(
+            "The server stopped while this session was running", self._clock.now()
+        ):
+            logger.warning(
+                "Session %s of Trader %s was cut off by a server stop; its batch is dropped",
+                session.id, session.trader_id,
+            )
+
+    def start(self) -> None:
+        """Recover from the last stop, then start the background dispatch loop."""
+        self.recover()
+        self._stopping.clear()
+        self._loop = threading.Thread(target=self._dispatch_loop, name="keelx-runner", daemon=True)
+        self._loop.start()
+        self.notify()
+
+    def stop(self) -> None:
+        """Stop dispatching. Running sessions are not waited for: a session cut
+        off by the server stopping is recorded as failed at the next start."""
+        self._stopping.set()
+        self.notify()
+        if self._loop is not None:
+            self._loop.join()
+            self._loop = None
+
+    def _dispatch_loop(self) -> None:
+        while True:
+            self._work.wait()
+            self._work.clear()
+            if self._stopping.is_set():
+                return
+            try:
+                wakes = self._claim_wakes()
+            except Exception:
+                logger.exception("Could not start pending Wakes")
+                continue
+            for wake in wakes:
+                threading.Thread(
+                    target=self._run, args=(wake,), name=f"keelx-session-{wake[0].id}", daemon=True
+                ).start()
+
+    def _claim_wakes(self) -> list[Wake]:
+        """Start a Wake session for every Trader with pending Nudges and no
+        running session, each taking all of its Trader's pending Nudges."""
+        wakes: list[Wake] = []
+        with self._claim_lock:
+            for trader_id in self._store.nudges.traders_with_pending():
+                if self._store.sessions.running_for(trader_id) is not None:
+                    continue
+                session = Session(
+                    id=uuid.uuid4().hex,
+                    trader_id=trader_id,
+                    kind="wake",
+                    status="running",
+                    started_at=self._clock.now(),
+                )
+                nudges = self._store.sessions.start_wake(session)
+                wakes.append((replace(session, nudge_ids=tuple(n.id for n in nudges)), nudges))
+        return wakes
+
+    def _run(self, wake: Wake) -> None:
+        session, nudges = wake
+        try:
+            result = self._harness.run(self._request(session, nudges))
+        except Exception as exc:  # A broken adapter must not leave the Trader stuck.
+            logger.exception("Session %s of Trader %s crashed", session.id, session.trader_id)
+            finished = replace(session, outcome="failed", error=f"{type(exc).__name__}: {exc}")
+        else:
+            self._save_transcripts(session, result)
+            finished = replace(
+                session,
+                outcome=result.outcome,
+                final_reply=result.transcript.final_reply,
+                error=result.error,
+            )
+        finished = replace(finished, status="finished", ended_at=self._clock.now())
+        self._store.sessions.finish(finished)
+        if finished.outcome != "succeeded":
+            logger.warning(
+                "Session %s of Trader %s %s; its batch of %d Nudge(s) is dropped: %s",
+                session.id, session.trader_id, finished.outcome, len(nudges), finished.error,
+            )
+        self.notify()
+
+    def _request(self, session: Session, nudges: tuple[Nudge, ...]) -> HarnessRequest:
+        folder = self._traders.folder_of(session.trader_id)
+        return HarnessRequest(
+            session_id=session.id,
+            trader_id=session.trader_id,
+            working_dir=folder,
+            input_message=build_wake_input(folder, nudges, session.started_at),
+            timeout=load_trader_config(folder).session_timeout,
+        )
+
+    def _save_transcripts(self, session: Session, result: HarnessResult) -> None:
+        try:
+            self._transcripts.save(
+                session.trader_id, session.id, result.raw_output, result.transcript
+            )
+        except OSError:
+            logger.exception("Could not save the transcripts of session %s", session.id)
+

@@ -11,8 +11,11 @@ from dataclasses import dataclass
 from keelx.adapters.outbound.file_secrets import FileSecretStore
 from keelx.adapters.outbound.sqlite_store import SqliteStore
 from keelx.config.settings import Settings
-from keelx.domain.ports import Clock, SecretStore, Store
+from keelx.domain.ports import Clock, Harness, SecretStore, Store
+from keelx.services.session_runner import SessionRunner
 from keelx.services.traders import TraderService
+from keelx.services.transcripts import TranscriptFiles
+from keelx.services.wakes import NudgeService, SessionService
 
 
 @dataclass
@@ -21,18 +24,31 @@ class Core:
     store: Store
     secrets: SecretStore
     traders: TraderService
+    nudges: NudgeService
+    sessions: SessionService
+    runner: SessionRunner
+    transcripts: TranscriptFiles
 
 
-def build_core(settings: Settings, *, clock: Clock) -> Core:
+def build_core(settings: Settings, *, clock: Clock, harness: Harness) -> Core:
     for folder in (settings.data_dir, settings.traders_dir, settings.secrets_dir, settings.logs_dir):
         folder.mkdir(parents=True, exist_ok=True)
     store = SqliteStore.from_url(settings.resolved_database_url)
     secrets = FileSecretStore(settings.secrets_dir)
+    traders = TraderService(
+        store=store, secrets=secrets, clock=clock, traders_dir=settings.traders_dir
+    )
+    transcripts = TranscriptFiles(settings.logs_dir)
+    runner = SessionRunner(
+        store=store, harness=harness, clock=clock, traders=traders, transcripts=transcripts
+    )
     return Core(
         settings=settings,
         store=store,
         secrets=secrets,
-        traders=TraderService(
-            store=store, secrets=secrets, clock=clock, traders_dir=settings.traders_dir
-        ),
+        traders=traders,
+        nudges=NudgeService(store=store, clock=clock, traders=traders, runner=runner),
+        sessions=SessionService(store=store, traders=traders),
+        runner=runner,
+        transcripts=transcripts,
     )
