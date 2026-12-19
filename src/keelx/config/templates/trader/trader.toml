@@ -1,0 +1,14 @@
+# Settings for this Trader. Edit this file directly; the API never changes it.
+
+# How often the Watcher checks this Trader's price Alarms during market hours.
+price_check_interval_minutes = 180
+
+# When the weekly Dream runs (day of week and time in America/New_York).
+[dream]
+day = "sunday"
+time = "18:00"
+
+[harness]
+name = "claude-code"
+# Longest a session may run before it is stopped and recorded as timed out.
+session_timeout_minutes = 30
