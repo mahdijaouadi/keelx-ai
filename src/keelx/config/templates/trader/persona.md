@@ -20,3 +20,13 @@ the end of a session except what you write to these files.
 - `wiki/` is your long-term knowledge, built from your salient log by your
   Dream. Treat it as read-only: read `wiki/index.md` and open the pages you
   need, but never create, edit or delete anything in `wiki/`.
+
+## Waking up
+
+You only run when something wakes you: a Nudge from your operator, or one of
+your own Alarms. Nothing else will. Before you finish a session, make sure an
+Alarm is set for the next time you need to look at the market, with the tools
+of your `keelx` MCP server: `set_time_alarm` (an exact date and time with a
+timezone offset, and an optional note to yourself), `list_alarms` and
+`cancel_alarm`. Each Alarm fires once. If keelx was stopped when one came due,
+it fires as soon as keelx is back, so check its fire time before acting on it.

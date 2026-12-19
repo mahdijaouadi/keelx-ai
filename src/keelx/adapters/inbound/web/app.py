@@ -2,7 +2,8 @@
 
     uvicorn keelx.app:app
 
-Background work (Scheduler, Watcher, session runner) is tied to the lifespan.
+Background work (Scheduler, Watcher, session runner) and each Trader's Alarm
+MCP endpoint are tied to the lifespan.
 """
 
 from __future__ import annotations
@@ -16,13 +17,16 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from pydantic import BaseModel, SecretStr
 
+from keelx.adapters.inbound.web.alarm_mcp import alarm_mcp_route, build_alarm_mcp
 from keelx.adapters.outbound.claude_code_harness import ClaudeCodeHarness
 from keelx.adapters.outbound.system_clock import SystemClock
 from keelx.config.settings import Settings
 from keelx.config.workers import ensure_single_worker
 from keelx.core import Core, build_core
+from keelx.domain.alarm import Alarm, AlarmNotFound, InvalidAlarm
 from keelx.domain.trader import (
     AlpacaCredentials,
     InvalidTraderId,
@@ -85,6 +89,7 @@ class SessionView(BaseModel):
     started_at: datetime
     ended_at: datetime | None
     nudge_ids: list[str]
+    firing_ids: list[str]
 
     @classmethod
     def of(cls, session: Session) -> SessionView:
@@ -99,11 +104,36 @@ class SessionView(BaseModel):
             started_at=session.started_at,
             ended_at=session.ended_at,
             nudge_ids=list(session.nudge_ids),
+            firing_ids=list(session.firing_ids),
+        )
+
+
+class AlarmView(BaseModel):
+    id: str
+    trader_id: str
+    kind: str
+    status: str
+    fire_at: datetime
+    note: str | None
+    created_at: datetime
+
+    @classmethod
+    def of(cls, alarm: Alarm) -> AlarmView:
+        return cls(
+            id=alarm.id,
+            trader_id=alarm.trader_id,
+            kind=alarm.kind,
+            status=alarm.status,
+            fire_at=alarm.fire_at,
+            note=alarm.note,
+            created_at=alarm.created_at,
         )
 
 
 _ERROR_STATUS: dict[type[Exception], int] = {
     InvalidTraderId: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidAlarm: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    AlarmNotFound: status.HTTP_404_NOT_FOUND,
     NudgeMessageEmpty: status.HTTP_422_UNPROCESSABLE_CONTENT,
     TraderAlreadyExists: status.HTTP_409_CONFLICT,
     TraderNotFound: status.HTTP_404_NOT_FOUND,
@@ -112,19 +142,31 @@ _ERROR_STATUS: dict[type[Exception], int] = {
 
 
 def create_app(core_factory: Callable[[], Core] = build_production_core) -> FastAPI:
+    def alarm_mcp_manager() -> StreamableHTTPSessionManager:
+        manager: StreamableHTTPSessionManager = app.state.alarm_mcp
+        return manager
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ensure_single_worker()
         core = core_factory()
         app.state.core = core
-        core.runner.start()
-        logger.info("keelx started with data folder %s", core.settings.data_dir)
+        app.state.alarm_mcp = alarm_mcp = build_alarm_mcp(core)
+        # Overdue Alarms fire first, so they join the first Wakes.
+        core.scheduler.start()
         try:
-            yield
+            core.runner.start()
+            try:
+                async with alarm_mcp.run():
+                    logger.info("keelx started with data folder %s", core.settings.data_dir)
+                    yield
+            finally:
+                core.runner.stop()
         finally:
-            core.runner.stop()
+            core.scheduler.stop()
 
     app = FastAPI(title="keelx", lifespan=lifespan)
+    app.router.routes.append(alarm_mcp_route(alarm_mcp_manager))
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -163,6 +205,15 @@ def create_app(core_factory: Callable[[], Core] = build_production_core) -> Fast
     @app.get("/traders/{trader_id}/sessions")
     def list_sessions(trader_id: str, core: CoreDep) -> list[SessionView]:
         return [SessionView.of(s) for s in core.sessions.list_for_trader(trader_id)]
+
+    @app.get("/traders/{trader_id}/alarms")
+    def list_alarms(trader_id: str, core: CoreDep) -> list[AlarmView]:
+        """The Trader's active Alarms, soonest first."""
+        return [AlarmView.of(a) for a in core.alarms.list_alarms(trader_id)]
+
+    @app.delete("/traders/{trader_id}/alarms/{alarm_id}", status_code=status.HTTP_204_NO_CONTENT)
+    def cancel_alarm(trader_id: str, alarm_id: str, core: CoreDep) -> None:
+        core.alarms.cancel_alarm(trader_id, alarm_id)
 
     @app.get("/sessions/{session_id}")
     def get_session(session_id: str, core: CoreDep) -> SessionView:

@@ -7,19 +7,19 @@ wiki index and active Alarms come with later tickets.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from keelx.domain.wake import Nudge
+from keelx.domain.alarm import Firing
+from keelx.domain.wake import Nudge, WakeBatch
 
 
-def build_wake_input(folder: Path, nudges: Sequence[Nudge], now: datetime) -> str:
-    reasons = "\n".join(
-        f"- Nudge from your operator, sent {_time(n.created_at)} ({_age(now - n.created_at)}):\n"
-        f"{_indent(n.message)}"
-        for n in nudges
-    )
+def build_wake_input(folder: Path, batch: WakeBatch, now: datetime) -> str:
+    """The Wake reason lists each Nudge and Firing with its time and age, oldest first."""
+    items: list[tuple[datetime, str]] = [
+        (n.created_at, _nudge_reason(n, now)) for n in batch.nudges
+    ] + [(f.fired_at, _firing_reason(f, now)) for f in batch.firings]
+    reasons = "\n".join(reason for _, reason in sorted(items, key=lambda item: item[0]))
     return "\n\n".join(
         [
             _read(folder / "persona.md"),
@@ -27,6 +27,21 @@ def build_wake_input(folder: Path, nudges: Sequence[Nudge], now: datetime) -> st
             f"# Why you are awake\n\nIt is now {_time(now)}.\n\n{reasons}",
         ]
     )
+
+
+def _nudge_reason(nudge: Nudge, now: datetime) -> str:
+    return (
+        f"- Nudge from your operator, sent {_time(nudge.created_at)} "
+        f"({_age(now - nudge.created_at)}):\n{_indent(nudge.message)}"
+    )
+
+
+def _firing_reason(firing: Firing, now: datetime) -> str:
+    reason = (
+        f"- Your {firing.kind} Alarm {firing.alarm_id} fired {_time(firing.fired_at)} "
+        f"({_age(now - firing.fired_at)})"
+    )
+    return reason + (f", with your note:\n{_indent(firing.note)}" if firing.note else ".")
 
 
 def _read(path: Path) -> str:

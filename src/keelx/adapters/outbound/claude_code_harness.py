@@ -42,6 +42,14 @@ class ClaudeCodeHarness:
             "--strict-mcp-config",
             "--mcp-config", json.dumps({"mcpServers": request.mcp_servers}),
             "--setting-sources", "project,local",
+            # Headless, a tool call needing permission is refused: allow every
+            # tool of the MCP servers this session was given. Kept before
+            # another option, which ends the flag's list of values.
+            *(
+                ["--allowedTools", ",".join(f"mcp__{name}" for name in request.mcp_servers)]
+                if request.mcp_servers
+                else []
+            ),
             # The Trader keeps its memory by editing files in its own folder.
             "--permission-mode", "acceptEdits",
         ]

@@ -12,6 +12,8 @@ from keelx.adapters.outbound.file_secrets import FileSecretStore
 from keelx.adapters.outbound.sqlite_store import SqliteStore
 from keelx.config.settings import Settings
 from keelx.domain.ports import Clock, Harness, SecretStore, Store
+from keelx.services.alarms import AlarmService
+from keelx.services.scheduler import Scheduler
 from keelx.services.session_runner import SessionRunner
 from keelx.services.traders import TraderService
 from keelx.services.transcripts import TranscriptFiles
@@ -26,6 +28,8 @@ class Core:
     traders: TraderService
     nudges: NudgeService
     sessions: SessionService
+    alarms: AlarmService
+    scheduler: Scheduler
     runner: SessionRunner
     transcripts: TranscriptFiles
 
@@ -40,8 +44,14 @@ def build_core(settings: Settings, *, clock: Clock, harness: Harness) -> Core:
     )
     transcripts = TranscriptFiles(settings.logs_dir)
     runner = SessionRunner(
-        store=store, harness=harness, clock=clock, traders=traders, transcripts=transcripts
+        store=store,
+        harness=harness,
+        clock=clock,
+        traders=traders,
+        transcripts=transcripts,
+        server_url=settings.server_url,
     )
+    scheduler = Scheduler(store=store, clock=clock, runner=runner)
     return Core(
         settings=settings,
         store=store,
@@ -49,6 +59,10 @@ def build_core(settings: Settings, *, clock: Clock, harness: Harness) -> Core:
         traders=traders,
         nudges=NudgeService(store=store, clock=clock, traders=traders, runner=runner),
         sessions=SessionService(store=store, traders=traders),
+        alarms=AlarmService(
+            store=store, clock=clock, traders=traders, on_change=scheduler.notify
+        ),
+        scheduler=scheduler,
         runner=runner,
         transcripts=transcripts,
     )
