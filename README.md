@@ -57,12 +57,12 @@ A Nudge wakes the Trader in a session of the `claude` command (installed and log
 
 ### Alarms
 
-A Trader schedules its own Wakes with time Alarms. keelx serves each Trader a Streamable HTTP MCP endpoint at `/traders/<id>/mcp`, and each session is configured with its own Trader's endpoint only. Its tools: `set_time_alarm` (exact date and time with a timezone offset, optional note), `list_alarms` and `cancel_alarm`. The endpoint only answers requests addressed to a loopback host or keelx's bind address.
+A Trader schedules its own Wakes with time and price Alarms. keelx serves each Trader a Streamable HTTP MCP endpoint at `/traders/<id>/mcp`, and each session is configured with its own Trader's endpoint only. Its tools: `set_time_alarm` (exact date and time with a timezone offset, optional note), `set_price_alarm` (symbol, level, direction `up` or `down`, optional note), `list_alarms` and `cancel_alarm`. The endpoint only answers requests addressed to a loopback host or keelx's bind address.
 
-The Scheduler fires each Alarm once, at its exact time, as a Firing that carries that time. Firings join the Trader's pending batch with Nudges: one arriving during a session goes into the next Wake, whose reason lists each Firing and Nudge with its time and age. Alarms have no expiry: those that came due while keelx was stopped fire at startup, with their original times.
+The Scheduler fires each Alarm once, at its exact time, as a Firing that carries that time. The Watcher checks each Trader's price Alarms against Alpaca's 5-minute IEX bars, every `price_check_interval_minutes` of its `trader.toml` and only while the market is open: the first bar since the Alarm's Checkpoint whose high (up) or low (down) reaches the level fires it, with that bar's time, so a cross that reverses between checks still fires. Firings join the Trader's pending batch with Nudges: one arriving during a session goes into the next Wake, whose reason lists each Firing and Nudge with its time and age. Alarms have no expiry: those that came due while keelx was stopped fire at startup, with their original times.
 
 ```sh
-curl localhost:8000/traders/swing/alarms                      # active Alarms, soonest first
+curl localhost:8000/traders/swing/alarms                      # active Alarms: time soonest first, then price
 curl -X DELETE localhost:8000/traders/swing/alarms/<alarm id>  # 204; 404 if not active
 ```
 

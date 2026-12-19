@@ -43,6 +43,7 @@ class Scheduler:
         now = self._clock.now()
         fired: list[Firing] = []
         for alarm in self._store.alarms.due(now):
+            assert alarm.fire_at is not None, "a time Alarm"
             firing = Firing(
                 id=uuid.uuid4().hex,
                 trader_id=alarm.trader_id,

@@ -25,7 +25,11 @@ class World:
     def restart(self) -> Core:
         """Simulate a server restart: a fresh core on the same data folder."""
         self.core = build_core(
-            self.settings, clock=self.clock, harness=self.harness, broker=self.broker
+            self.settings,
+            clock=self.clock,
+            harness=self.harness,
+            broker=self.broker,
+            market_data=self.market_data,
         )
         return self.core
 
@@ -36,11 +40,14 @@ def world(tmp_path: Path) -> World:
     clock = FakeClock()
     harness = FakeHarness()
     broker = FakeBroker()
+    market_data = FakeMarketData()
     return World(
         settings=settings,
         clock=clock,
         broker=broker,
-        market_data=FakeMarketData(),
+        market_data=market_data,
         harness=harness,
-        core=build_core(settings, clock=clock, harness=harness, broker=broker),
+        core=build_core(
+            settings, clock=clock, harness=harness, broker=broker, market_data=market_data
+        ),
     )

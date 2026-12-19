@@ -28,9 +28,10 @@ MCP_HEADERS = {
 @pytest.fixture
 def client(world: World) -> Iterator[TestClient]:
     with TestClient(create_app(lambda: world.core), base_url="http://127.0.0.1:8000") as client:
-        # The test drives the Scheduler and the runner itself, on its own thread.
+        # The test drives the Scheduler, the Watcher and the runner itself, on its own thread.
         world.core.runner.stop()
         world.core.scheduler.stop()
+        world.core.watcher.stop()
         for trader_id in ("swing", "intraday"):
             world.core.traders.create_trader(trader_id, AlpacaCredentials("K", "S"))
         yield client
@@ -156,7 +157,11 @@ def test_the_api_lists_and_cancels_a_traders_alarms(world: World, client: TestCl
 def test_a_session_reaches_its_endpoint_when_keelx_binds_a_specific_address(world: World) -> None:
     settings = replace(world.settings, bind_address="192.168.1.5", port=9000)
     core = build_core(
-        settings, clock=world.clock, harness=world.harness, broker=world.broker
+        settings,
+        clock=world.clock,
+        harness=world.harness,
+        broker=world.broker,
+        market_data=world.market_data,
     )
     core.traders.create_trader("swing", AlpacaCredentials("K", "S"))
     core.nudges.nudge("swing", "Hello")
@@ -166,3 +171,39 @@ def test_a_session_reaches_its_endpoint_when_keelx_binds_a_specific_address(worl
 
     with TestClient(create_app(lambda: core), base_url="http://192.168.1.5:9000") as client:
         assert structured(call_tool(client, url, "list_alarms")) == []
+
+
+def test_a_trader_sets_a_price_alarm_through_its_endpoint_and_is_woken_by_the_cross(
+    world: World, client: TestClient
+) -> None:
+    url = "/traders/swing/mcp"
+    alarm = structured(call_tool(client, url, "set_price_alarm", {
+        "symbol": "nvda", "level": 135.5, "direction": "down", "note": "Buy the dip",
+    }))
+    assert (alarm["kind"], alarm["symbol"], alarm["level"], alarm["direction"]) == (
+        "price", "NVDA", "135.5", "down",
+    )
+    assert [a["id"] for a in structured(call_tool(client, url, "list_alarms"))] == [alarm["id"]]
+    assert client.get("/traders/intraday/alarms").json() == []
+    [listed] = client.get("/traders/swing/alarms").json()
+    assert (listed["symbol"], listed["level"], listed["direction"]) == ("NVDA", "135.5", "down")
+
+    world.market_data.script_bar("NVDA", world.clock.now(), high="137", low="135.20")
+    world.clock.advance(timedelta(minutes=10))
+    world.core.watcher.tick_due()
+    world.core.runner.run_until_idle()
+
+    [woken] = world.harness.requests
+    assert woken.trader_id == "swing"
+    assert alarm["id"] in woken.input_message and "Buy the dip" in woken.input_message
+
+
+def test_an_invalid_price_alarm_comes_back_as_a_tool_error(client: TestClient) -> None:
+    url = "/traders/swing/mcp"
+    for arguments, words in [
+        ({"symbol": "AAPL", "level": -1, "direction": "up"}, "positive"),
+        ({"symbol": "not a ticker", "level": 10, "direction": "up"}, "symbol"),
+    ]:
+        result = call_tool(client, url, "set_price_alarm", arguments)
+        assert result["isError"]
+        assert words in result["content"][0]["text"]
