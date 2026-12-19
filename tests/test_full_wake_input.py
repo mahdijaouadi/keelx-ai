@@ -17,6 +17,17 @@ def write(world: World, trader_id: str, name: str, text: str) -> None:
     (world.core.traders.folder_of(trader_id) / name).write_text(text, encoding="utf-8")
 
 
+def position(symbol: str) -> Position:
+    return Position(
+        symbol=symbol,
+        qty=Decimal("5"),
+        side="long",
+        avg_entry_price=Decimal("100"),
+        market_value=Decimal("500"),
+        unrealized_pl=Decimal("0"),
+    )
+
+
 def test_the_wake_input_holds_all_six_parts_in_order(world: World) -> None:
     make_trader(world)
     write(world, "swing", "persona.md", "I am a patient swing trader.")
@@ -98,16 +109,6 @@ def test_a_trader_still_wakes_when_the_broker_cannot_be_reached(world: World) ->
     [session] = world.core.sessions.list_for_trader("swing")
     assert session.outcome == "succeeded"
 
-
-def position(symbol: str) -> Position:
-    return Position(
-        symbol=symbol,
-        qty=Decimal("5"),
-        side="long",
-        avg_entry_price=Decimal("100"),
-        market_value=Decimal("500"),
-        unrealized_pl=Decimal("0"),
-    )
 
 
 def test_each_session_gets_the_alpaca_mcp_with_its_own_traders_keys_only(world: World) -> None:

@@ -21,6 +21,9 @@ PAPER_URL = "https://paper-api.alpaca.markets"
 
 # The most orders Alpaca returns in one page.
 _PAGE_SIZE = 500
+# How much wider than the creation-time window the submission-time query is.
+_WINDOW_MARGIN = timedelta(hours=1)
+_PAGE_OVERLAP = timedelta(seconds=1)
 
 
 class BrokerError(Exception):
@@ -58,11 +61,12 @@ class AlpacaBroker:
     def orders(
         self, credentials: AlpacaCredentials, start: datetime, end: datetime
     ) -> list[Order]:
-        """Alpaca filters on submission time, with exclusive bounds: ask for a
-        slightly wider window, then keep the orders created within [start, end)."""
+        """Alpaca filters on submission time, with exclusive bounds, while this
+        port asks for creation time: ask for a wider window, then keep the
+        orders created within [start, end)."""
         found: dict[str, Order] = {}
-        after = start - timedelta(seconds=1)
-        until = end + timedelta(seconds=1)
+        after = start - _WINDOW_MARGIN
+        until = end + _WINDOW_MARGIN
         while True:
             page = self._get(
                 credentials,
@@ -75,15 +79,23 @@ class AlpacaBroker:
                     "limit": str(_PAGE_SIZE),
                 },
             )
+            new = 0
             for raw in page:
                 order = _order(raw)
-                if start <= order.created_at < end:
-                    found[order.id] = order
-            if len(page) < _PAGE_SIZE:
+                if order.id not in found:
+                    new += 1
+                found[order.id] = order
+            if len(page) < _PAGE_SIZE or new == 0:
                 break
-            # The next page starts after the last order of this one.
-            after = _timestamp(page[-1]["submitted_at"])
-        return sorted(found.values(), key=lambda o: o.created_at)
+            # `after` is exclusive: restart a little before the last order of
+            # this page, so orders sharing its timestamp are not skipped. The
+            # repeats are dropped by ID.
+            last = page[-1]
+            after = _timestamp(last.get("submitted_at") or last["created_at"]) - _PAGE_OVERLAP
+        return sorted(
+            (o for o in found.values() if start <= o.created_at < end),
+            key=lambda o: o.created_at,
+        )
 
     def _get(
         self, credentials: AlpacaCredentials, path: str, query: dict[str, str] | None = None

@@ -1,6 +1,8 @@
 """Assembles a Wake's first user message.
 
-Stable parts come first to benefit from prompt caching:
+The parts come in a fixed order, the most stable first, to benefit from prompt
+caching (the account changes with every Wake, so the cache mostly helps with
+the persona):
 
 1. persona
 2. account and open positions
