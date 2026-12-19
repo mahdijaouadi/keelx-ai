@@ -6,6 +6,7 @@ import pytest
 
 from keelx.domain.harness import HarnessRequest
 from keelx.domain.trader import AlpacaCredentials, TraderNotFound
+from keelx.domain.transcript import ToolCall
 from keelx.domain.wake import NudgeMessageEmpty, SessionNotFound, SessionOutcome
 
 from .conftest import World
@@ -235,3 +236,18 @@ def test_a_session_cut_off_by_a_server_stop_is_recorded_failed_at_the_next_start
     assert "Sent during the doomed session" in world.harness.requests[1].input_message
     assert "Doomed" not in world.harness.requests[1].input_message
     assert next_one.outcome == "succeeded"
+
+
+def test_a_session_whose_transcript_cannot_be_saved_still_finishes(world: World) -> None:
+    make_trader(world)
+    unserializable = ToolCall("t1", "Weird", {"value": object()})
+    world.harness.script("Done anyway.", events=(unserializable,))
+
+    world.core.nudges.nudge("swing", "Hello")
+    world.core.runner.run_until_idle()
+
+    [session] = world.core.sessions.list_for_trader("swing")
+    assert (session.status, session.final_reply) == ("finished", "Done anyway.")
+    world.core.nudges.nudge("swing", "Still awake?")
+    world.core.runner.run_until_idle()
+    assert len(world.core.sessions.list_for_trader("swing")) == 2

@@ -140,13 +140,20 @@ class SessionRunner:
                 error=result.error,
             )
         finished = replace(finished, status="finished", ended_at=self._clock.now())
-        self._store.sessions.finish(finished)
+        try:
+            self._store.sessions.finish(finished)
+        except Exception:
+            # The session stays recorded as running, and its Trader stays
+            # blocked, until the next start recovers it.
+            logger.exception("Could not record the end of session %s", session.id)
+            raise
+        finally:
+            self.notify()
         if finished.outcome != "succeeded":
             logger.warning(
                 "Session %s of Trader %s %s; its batch of %d Nudge(s) is dropped: %s",
                 session.id, session.trader_id, finished.outcome, len(nudges), finished.error,
             )
-        self.notify()
 
     def _request(self, session: Session, nudges: tuple[Nudge, ...]) -> HarnessRequest:
         folder = self._traders.folder_of(session.trader_id)
@@ -163,6 +170,6 @@ class SessionRunner:
             self._transcripts.save(
                 session.trader_id, session.id, result.raw_output, result.transcript
             )
-        except OSError:
+        except Exception:  # Losing a transcript must not lose the session's outcome.
             logger.exception("Could not save the transcripts of session %s", session.id)
 

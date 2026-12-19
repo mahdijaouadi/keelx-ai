@@ -12,7 +12,7 @@ uv run uvicorn keelx.app:app     # or: uv run keelx
 
 Code layout (hexagonal):
 
-- `domain/`: the Trader and the ports (interfaces) the core needs.
+- `domain/`: the Trader, Nudges, Sessions, the keelx transcript format and the ports (interfaces) the core needs.
 - `services/`: the application services, behind every inbound adapter.
 - `adapters/inbound/`: what drives the core (the FastAPI web API).
 - `adapters/outbound/`: what the core drives, one implementation per port (SQLite Store, secrets files, system clock, Claude Code Harness).

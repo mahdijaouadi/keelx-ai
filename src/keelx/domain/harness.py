@@ -18,7 +18,10 @@ class HarnessRequest:
     working_dir: Path
     input_message: str
     timeout: timedelta
-    mcp_config: dict[str, Any] = field(default_factory=lambda: {"mcpServers": {}})
+    # The only MCP servers the session may use, by name. Each adapter turns
+    # these into its harness's own configuration.
+    mcp_servers: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Extra environment variables for the session.
     env: dict[str, str] = field(default_factory=dict)
 
 

@@ -11,7 +11,9 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
+import sys
 from typing import Any
 
 from keelx.domain.harness import HarnessRequest, HarnessResult
@@ -38,7 +40,7 @@ class ClaudeCodeHarness:
             "--no-session-persistence",
             # Only this session's MCP servers, and none of the operator's own settings.
             "--strict-mcp-config",
-            "--mcp-config", json.dumps(request.mcp_config),
+            "--mcp-config", json.dumps({"mcpServers": request.mcp_servers}),
             "--setting-sources", "project,local",
             # The Trader keeps its memory by editing files in its own folder.
             "--permission-mode", "acceptEdits",
@@ -53,6 +55,8 @@ class ClaudeCodeHarness:
             text=True,
             encoding="utf-8",
             errors="replace",
+            # Its own process group, so a timeout stops claude and everything it started.
+            **_new_process_group(),
         )
         timed_out = False
         try:
@@ -61,8 +65,12 @@ class ClaudeCodeHarness:
             )
         except subprocess.TimeoutExpired:
             timed_out = True
-            process.kill()
-            stdout, stderr = process.communicate()
+            _kill_process_group(process)
+            try:
+                stdout, stderr = process.communicate(timeout=_GRACE_SECONDS)
+            except subprocess.TimeoutExpired:
+                # A grandchild still holds the pipes open: give up on the rest of the output.
+                stdout, stderr = "", ""
 
         transcript, result_event = parse_stream_json(request.input_message, stdout)
         if timed_out:
@@ -82,6 +90,30 @@ class ClaudeCodeHarness:
                 error=f"claude exited with code {process.returncode}: {detail or 'no detail'}",
             )
         return HarnessResult(outcome="succeeded", transcript=transcript, raw_output=stdout)
+
+
+_GRACE_SECONDS = 10
+
+
+def _new_process_group() -> dict[str, Any]:
+    if sys.platform == "win32":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
+def _kill_process_group(process: subprocess.Popen[str]) -> None:
+    if sys.platform == "win32":
+        # claude is often claude.cmd: kill the whole tree, not just cmd.exe.
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+        )
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    process.kill()
 
 
 def parse_stream_json(input_message: str, stdout: str) -> tuple[Transcript, dict[str, Any] | None]:

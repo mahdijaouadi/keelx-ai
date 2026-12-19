@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     ended_at TEXT
 );
 CREATE INDEX IF NOT EXISTS sessions_by_trader ON sessions (trader_id, started_at);
+-- A Trader never has two sessions running at once.
+CREATE UNIQUE INDEX IF NOT EXISTS one_running_session_per_trader
+    ON sessions (trader_id) WHERE status = 'running';
 CREATE TABLE IF NOT EXISTS nudges (
     nudge_id TEXT PRIMARY KEY,
     trader_id TEXT NOT NULL,

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from keelx.domain.harness import HarnessRequest, HarnessResult
-from keelx.domain.transcript import Message, Transcript, Usage
+from keelx.domain.transcript import Event, Message, Transcript, Usage
 from keelx.domain.wake import SessionOutcome
 
 
@@ -46,6 +46,7 @@ class ScriptedSession:
     error: str | None = None
     raises: Exception | None = None
     during: Callable[[HarnessRequest], None] | None = None
+    events: tuple[Event, ...] | None = None
 
 
 @dataclass
@@ -66,10 +67,12 @@ class FakeHarness:
         error: str | None = None,
         raises: Exception | None = None,
         during: Callable[[HarnessRequest], None] | None = None,
+        events: tuple[Event, ...] | None = None,
     ) -> None:
         """Queue the outcome of the next unscripted session. `during` runs while
-        the session is running, to act like the outside world meanwhile."""
-        self.scripted.append(ScriptedSession(reply, outcome, error, raises, during))
+        the session is running, to act like the outside world meanwhile.
+        `events` replaces the transcript's default single reply message."""
+        self.scripted.append(ScriptedSession(reply, outcome, error, raises, during, events))
 
     def run(self, request: HarnessRequest) -> HarnessResult:
         self.requests.append(request)
@@ -86,7 +89,9 @@ class FakeHarness:
                 raise script.raises
         finally:
             self._running_by_trader[trader] -= 1
-        events = (Message("assistant", script.reply),) if script.reply else ()
+        events = script.events
+        if events is None:
+            events = (Message("assistant", script.reply),) if script.reply else ()
         return HarnessResult(
             outcome=script.outcome,
             transcript=Transcript(
