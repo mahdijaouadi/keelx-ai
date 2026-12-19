@@ -7,8 +7,16 @@ keelx is a Python 3.12 project managed with [uv](https://docs.astral.sh/uv/). St
 
 ```sh
 uv sync
-uv run uvicorn keelx.adapters.web.app:app     # or: uv run keelx
+uv run uvicorn keelx.app:app     # or: uv run keelx
 ```
+
+Code layout (hexagonal):
+
+- `domain/`: the Trader and the ports (interfaces) the core needs.
+- `services/`: the application services, behind every inbound adapter.
+- `adapters/inbound/`: what drives the core (the FastAPI web API).
+- `adapters/outbound/`: what the core drives, one implementation per port (SQLite Store, secrets files, system clock).
+- `config/`: settings, the single-worker guard and the Trader folder template.
 
 keelx refuses to start with more than one worker (`--workers` or `WEB_CONCURRENCY`): a second worker would fire every Alarm twice.
 

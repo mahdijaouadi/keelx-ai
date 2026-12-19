@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from keelx.adapters.file_secrets import FileSecretStore
-from keelx.adapters.sqlite_store import SqliteStore
+from keelx.adapters.outbound.file_secrets import FileSecretStore
+from keelx.adapters.outbound.sqlite_store import SqliteStore
 from keelx.config.settings import Settings
 from keelx.domain.ports import Clock, SecretStore, Store
 from keelx.services.traders import TraderService

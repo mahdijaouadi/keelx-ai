@@ -45,9 +45,9 @@ def test_an_invalid_concurrency_limit_is_refused(raw: str) -> None:
 @pytest.mark.parametrize(
     ("argv", "environ"),
     [
-        (["uvicorn", "keelx.adapters.web.app:app"], {}),
-        (["uvicorn", "keelx.adapters.web.app:app", "--workers", "1"], {}),
-        (["uvicorn", "keelx.adapters.web.app:app", "--workers=1"], {"WEB_CONCURRENCY": "1"}),
+        (["uvicorn", "keelx.app:app"], {}),
+        (["uvicorn", "keelx.app:app", "--workers", "1"], {}),
+        (["uvicorn", "keelx.app:app", "--workers=1"], {"WEB_CONCURRENCY": "1"}),
     ],
 )
 def test_a_single_worker_is_accepted(argv: list[str], environ: dict[str, str]) -> None:
@@ -57,10 +57,10 @@ def test_a_single_worker_is_accepted(argv: list[str], environ: dict[str, str]) -
 @pytest.mark.parametrize(
     ("argv", "environ"),
     [
-        (["uvicorn", "keelx.adapters.web.app:app", "--workers", "2"], {}),
-        (["uvicorn", "keelx.adapters.web.app:app", "--workers=4"], {}),
-        (["uvicorn", "keelx.adapters.web.app:app"], {"WEB_CONCURRENCY": "3"}),
-        (["gunicorn", "-w", "2", "keelx.adapters.web.app:app"], {}),
+        (["uvicorn", "keelx.app:app", "--workers", "2"], {}),
+        (["uvicorn", "keelx.app:app", "--workers=4"], {}),
+        (["uvicorn", "keelx.app:app"], {"WEB_CONCURRENCY": "3"}),
+        (["gunicorn", "-w", "2", "keelx.app:app"], {}),
     ],
 )
 def test_more_than_one_worker_is_refused(argv: list[str], environ: dict[str, str]) -> None:

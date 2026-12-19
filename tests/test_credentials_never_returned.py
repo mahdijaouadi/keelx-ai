@@ -11,7 +11,7 @@ from collections.abc import Iterator
 import pytest
 from fastapi.testclient import TestClient
 
-from keelx.adapters.web.app import create_app
+from keelx.adapters.inbound.web.app import create_app
 
 from .conftest import World
 

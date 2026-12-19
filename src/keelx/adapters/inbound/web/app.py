@@ -1,6 +1,6 @@
 """The inbound web adapter: FastAPI app, launched manually with uvicorn.
 
-    uvicorn keelx.adapters.web.app:app
+    uvicorn keelx.app:app
 
 Background work (Scheduler, Watcher, session runner) is tied to the lifespan.
 """
@@ -18,7 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, SecretStr
 
-from keelx.adapters.system_clock import SystemClock
+from keelx.adapters.outbound.system_clock import SystemClock
 from keelx.config.settings import Settings
 from keelx.config.workers import ensure_single_worker
 from keelx.core import Core, build_core

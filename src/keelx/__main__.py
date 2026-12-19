@@ -10,7 +10,7 @@ from keelx.config.settings import Settings
 def main() -> None:
     settings = Settings.from_env()
     uvicorn.run(
-        "keelx.adapters.web.app:app",
+        "keelx.app:app",
         host=settings.bind_address,
         port=settings.port,
         workers=1,
