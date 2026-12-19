@@ -1,0 +1,118 @@
+"""The inbound web adapter: FastAPI app, launched manually with uvicorn.
+
+    uvicorn keelx.app:app
+
+Background work (Scheduler, Watcher, session runner) is tied to the lifespan.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, SecretStr
+
+from keelx.adapters.outbound.system_clock import SystemClock
+from keelx.config.settings import Settings
+from keelx.config.workers import ensure_single_worker
+from keelx.core import Core, build_core
+from keelx.domain.trader import (
+    AlpacaCredentials,
+    InvalidTraderId,
+    Trader,
+    TraderAlreadyExists,
+    TraderNotFound,
+)
+
+logger = logging.getLogger("keelx")
+
+
+def build_production_core() -> Core:
+    return build_core(Settings.from_env(), clock=SystemClock())
+
+
+def get_core(request: Request) -> Core:
+    core: Core = request.app.state.core
+    return core
+
+
+CoreDep = Annotated[Core, Depends(get_core)]
+
+
+class CreateTraderRequest(BaseModel):
+    id: str
+    alpaca_api_key: SecretStr
+    alpaca_secret_key: SecretStr
+
+
+class TraderView(BaseModel):
+    """What the API shows of a Trader. Credentials are write-only."""
+
+    id: str
+    created_at: datetime
+    folder: str
+
+    @classmethod
+    def of(cls, trader: Trader, core: Core) -> TraderView:
+        folder = str(core.traders.folder_of(trader.id))
+        return cls(id=trader.id, created_at=trader.created_at, folder=folder)
+
+
+_ERROR_STATUS: dict[type[Exception], int] = {
+    InvalidTraderId: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    TraderAlreadyExists: status.HTTP_409_CONFLICT,
+    TraderNotFound: status.HTTP_404_NOT_FOUND,
+}
+
+
+def create_app(core_factory: Callable[[], Core] = build_production_core) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        ensure_single_worker()
+        core = core_factory()
+        app.state.core = core
+        logger.info("keelx started with data folder %s", core.settings.data_dir)
+        yield
+
+    app = FastAPI(title="keelx", lifespan=lifespan)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # Pydantic echoes the offending input, which may hold credentials: drop it.
+        errors = [
+            {k: v for k, v in error.items() if k in ("loc", "msg", "type")}
+            for error in exc.errors()
+        ]
+        return JSONResponse(status_code=422, content={"detail": errors})
+
+    async def domain_error(_: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse(status_code=_ERROR_STATUS[type(exc)], content={"detail": str(exc)})
+
+    for error_type in _ERROR_STATUS:
+        app.add_exception_handler(error_type, domain_error)
+
+    @app.post("/traders", status_code=status.HTTP_201_CREATED)
+    def create_trader(body: CreateTraderRequest, core: CoreDep) -> TraderView:
+        alpaca = AlpacaCredentials(
+            body.alpaca_api_key.get_secret_value(), body.alpaca_secret_key.get_secret_value()
+        )
+        return TraderView.of(core.traders.create_trader(body.id, alpaca), core)
+
+    @app.get("/traders")
+    def list_traders(core: CoreDep) -> list[TraderView]:
+        return [TraderView.of(t, core) for t in core.traders.list_traders()]
+
+    @app.get("/traders/{trader_id}")
+    def get_trader(trader_id: str, core: CoreDep) -> TraderView:
+        return TraderView.of(core.traders.get_trader(trader_id), core)
+
+    return app
+
+
+app = create_app()
