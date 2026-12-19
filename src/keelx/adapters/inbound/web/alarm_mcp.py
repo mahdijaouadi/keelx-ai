@@ -35,8 +35,7 @@ _DOMAIN_ERRORS = (AlarmNotFound, InvalidAlarm, InvalidTraderId, TraderNotFound)
 
 INSTRUCTIONS = (
     "Your Alarms wake you up in a new session. A time Alarm fires once, at its exact "
-    "fire time; an Alarm with an expiry that passes before it fires is dropped. Give "
-    "times in ISO 8601 with a timezone offset."
+    "fire time. Give times in ISO 8601 with a timezone offset."
 )
 
 
@@ -52,10 +51,6 @@ def build_alarm_mcp(core: Core) -> StreamableHTTPSessionManager:
             Field(description="When to wake you, ISO 8601 with offset, e.g. 2026-01-05T09:25:00-05:00"),
         ],
         ctx: Context,
-        expires_at: Annotated[
-            datetime | None,
-            Field(description="Optional: if the Alarm has not fired by then, drop it"),
-        ] = None,
         note: Annotated[
             str | None, Field(description="Optional: why you set it, shown to you when it fires")
         ] = None,
@@ -63,7 +58,7 @@ def build_alarm_mcp(core: Core) -> StreamableHTTPSessionManager:
         """Set a one-shot Alarm that wakes you at an exact date and time."""
         with _as_tool_errors():
             alarm = core.alarms.set_time_alarm(
-                _trader_of(ctx), fire_at, expires_at=expires_at, note=note
+                _trader_of(ctx), fire_at, note=note
             )
         return _view(alarm)
 
@@ -139,6 +134,5 @@ def _view(alarm: Alarm) -> dict[str, Any]:
         "id": alarm.id,
         "kind": alarm.kind,
         "fire_at": alarm.fire_at.isoformat(),
-        "expires_at": alarm.expires_at.isoformat() if alarm.expires_at else None,
         "note": alarm.note,
     }

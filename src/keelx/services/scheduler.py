@@ -2,8 +2,8 @@
 
 A due Alarm becomes a pending Firing that carries the Alarm's scheduled time,
 and the session runner delivers it in the Trader's next Wake, like a Nudge.
-An Alarm whose expiry has passed by the time it is looked at (for example
-after the server was stopped) is dropped without firing.
+Alarms have no expiry: one that came due while the Scheduler was not looking
+(for example while the server was stopped) still fires, with its own time.
 
 In the server, `start()` runs a loop on a background thread that sleeps until
 the next Alarm is due, or until the Alarms change. Tests advance the FakeClock
@@ -39,14 +39,10 @@ class Scheduler:
         self._loop: threading.Thread | None = None
 
     def fire_due(self) -> list[Firing]:
-        """Fire every Alarm due now, or drop it if it has expired."""
+        """Fire every Alarm due now."""
         now = self._clock.now()
         fired: list[Firing] = []
         for alarm in self._store.alarms.due(now):
-            if alarm.expires_at is not None and alarm.expires_at <= now:
-                if self._store.alarms.expire(alarm.id):
-                    logger.info("Alarm %s of Trader %s expired unfired", alarm.id, alarm.trader_id)
-                continue
             firing = Firing(
                 id=uuid.uuid4().hex,
                 trader_id=alarm.trader_id,

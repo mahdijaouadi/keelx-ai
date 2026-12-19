@@ -71,7 +71,7 @@ def test_a_trader_sets_lists_and_cancels_alarms_through_its_endpoint_during_a_se
             "fire_at": "2026-01-05T10:00:00-05:00", "note": "Check the open",
         }))
         drop = structured(call_tool(client, url, "set_time_alarm", {
-            "fire_at": "2026-01-05T16:00:00Z", "expires_at": "2026-01-05T17:00:00Z",
+            "fire_at": "2026-01-05T16:00:00Z",
         }))
         calls["listed"] = structured(call_tool(client, url, "list_alarms"))
         calls["cancel"] = call_tool(client, url, "cancel_alarm", {"alarm_id": drop["id"]})
@@ -84,7 +84,6 @@ def test_a_trader_sets_lists_and_cancels_alarms_through_its_endpoint_during_a_se
     keep, drop = calls["keep"], calls["drop"]
     assert keep["fire_at"] == "2026-01-05T15:00:00+00:00"
     assert keep["note"] == "Check the open"
-    assert drop["expires_at"] == "2026-01-05T17:00:00+00:00"
     assert [a["id"] for a in calls["listed"]] == [keep["id"], drop["id"]]
     assert not calls["cancel"]["isError"]
 

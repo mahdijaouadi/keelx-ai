@@ -8,7 +8,7 @@ from typing import Literal
 
 AlarmKind = Literal["time"]
 # An Alarm is one-shot: it leaves "active" once, and for good.
-AlarmStatus = Literal["active", "fired", "cancelled", "expired"]
+AlarmStatus = Literal["active", "fired", "cancelled"]
 
 
 class InvalidAlarm(ValueError):
@@ -23,15 +23,14 @@ class AlarmNotFound(Exception):
 
 @dataclass(frozen=True)
 class Alarm:
-    """A time Alarm fires once, at `fire_at`. One whose `expires_at` has passed
-    before it could fire is dropped instead."""
+    """A time Alarm fires once, at `fire_at`. It has no expiry: one that came
+    due while keelx was not looking still fires, with that time."""
 
     id: str
     trader_id: str
     kind: AlarmKind
     fire_at: datetime
     created_at: datetime
-    expires_at: datetime | None = None
     note: str | None = None
     status: AlarmStatus = "active"
 

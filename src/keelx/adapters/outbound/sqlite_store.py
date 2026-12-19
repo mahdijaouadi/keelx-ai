@@ -48,7 +48,6 @@ CREATE TABLE IF NOT EXISTS alarms (
     trader_id TEXT NOT NULL,
     kind TEXT NOT NULL,
     fire_at TEXT NOT NULL,
-    expires_at TEXT,
     note TEXT,
     status TEXT NOT NULL,
     created_at TEXT NOT NULL
@@ -143,7 +142,7 @@ class SqliteNudgeRepository:
             )
 
 
-_ALARM_COLUMNS = "alarm_id, trader_id, kind, fire_at, expires_at, note, status, created_at"
+_ALARM_COLUMNS = "alarm_id, trader_id, kind, fire_at, note, status, created_at"
 
 
 class SqliteAlarmRepository:
@@ -153,10 +152,9 @@ class SqliteAlarmRepository:
     def add(self, alarm: Alarm) -> None:
         with self._connect() as db:
             db.execute(
-                f"INSERT INTO alarms ({_ALARM_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                f"INSERT INTO alarms ({_ALARM_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
-                    alarm.id, alarm.trader_id, alarm.kind, _utc(alarm.fire_at),
-                    _utc(alarm.expires_at) if alarm.expires_at else None, alarm.note,
+                    alarm.id, alarm.trader_id, alarm.kind, _utc(alarm.fire_at), alarm.note,
                     alarm.status, _utc(alarm.created_at),
                 ),
             )
@@ -207,14 +205,6 @@ class SqliteAlarmRepository:
             )
         return True
 
-    def expire(self, alarm_id: str) -> bool:
-        with self._connect() as db:
-            changed = db.execute(
-                "UPDATE alarms SET status = 'expired' WHERE alarm_id = ? AND status = 'active'",
-                (alarm_id,),
-            ).rowcount
-        return changed == 1
-
     def _select(self, where: str, params: tuple[str, ...]) -> list[Alarm]:
         with self._connect() as db:
             rows = db.execute(f"SELECT {_ALARM_COLUMNS} FROM alarms {where}", params).fetchall()
@@ -222,10 +212,9 @@ class SqliteAlarmRepository:
             Alarm(
                 id=alarm_id, trader_id=trader_id, kind=kind,
                 fire_at=datetime.fromisoformat(fire_at),
-                expires_at=datetime.fromisoformat(expires_at) if expires_at else None,
                 note=note, status=status, created_at=datetime.fromisoformat(created_at),
             )
-            for (alarm_id, trader_id, kind, fire_at, expires_at, note, status, created_at) in rows
+            for (alarm_id, trader_id, kind, fire_at, note, status, created_at) in rows
         ]
 
 

@@ -63,26 +63,15 @@ def test_a_fired_alarm_never_fires_again(world: World) -> None:
         world.core.alarms.cancel_alarm("swing", alarm.id)
 
 
-def test_an_alarm_whose_expiry_passed_before_it_fired_is_dropped(world: World) -> None:
+def test_an_overdue_alarm_still_fires_late_with_its_own_fire_time(world: World) -> None:
     make_trader(world)
-    world.core.alarms.set_time_alarm("swing", at(15), expires_at=at(15, 10))
+    world.core.alarms.set_time_alarm("swing", at(15), note="Check NVDA")
 
-    world.clock.advance(timedelta(minutes=45))  # 15:15: the Scheduler was not running at 15:00
-    fire_and_run(world)
-
-    assert world.harness.requests == []
-    assert world.core.alarms.list_alarms("swing") == []
-
-
-def test_an_alarm_with_an_expiry_fires_if_it_is_still_valid(world: World) -> None:
-    make_trader(world)
-    world.core.alarms.set_time_alarm("swing", at(15), expires_at=at(15, 10), note="Check NVDA")
-
-    world.clock.advance(timedelta(minutes=35))  # 15:05
+    world.clock.advance(timedelta(hours=3, minutes=30))  # 18:00: nothing looked at 15:00
     fire_and_run(world)
 
     [request] = world.harness.requests
-    assert "fired 2026-01-05 15:00 UTC (5 minutes ago)" in request.input_message
+    assert "fired 2026-01-05 15:00 UTC (3 hours ago)" in request.input_message
     assert "Check NVDA" in request.input_message
 
 
@@ -186,21 +175,17 @@ def test_alarms_survive_a_restart(world: World) -> None:
 
 
 @pytest.mark.parametrize(
-    ("fire_at", "expires_at"),
+    "fire_at",
     [
-        (datetime(2026, 1, 5, 15, 0), None),  # no timezone
-        (at(14, 30), None),  # now, not in the future
-        (at(14), None),  # past
-        (at(15), at(15)),  # expires as it fires
-        (at(15), datetime(2026, 1, 5, 16, 0)),  # expiry with no timezone
+        datetime(2026, 1, 5, 15, 0),  # no timezone
+        at(14, 30),  # now, not in the future
+        at(14),  # past
     ],
 )
-def test_an_invalid_time_alarm_is_refused(
-    world: World, fire_at: datetime, expires_at: datetime | None
-) -> None:
+def test_an_invalid_time_alarm_is_refused(world: World, fire_at: datetime) -> None:
     make_trader(world)
     with pytest.raises(InvalidAlarm):
-        world.core.alarms.set_time_alarm("swing", fire_at, expires_at=expires_at)
+        world.core.alarms.set_time_alarm("swing", fire_at)
     assert world.core.alarms.list_alarms("swing") == []
 
 

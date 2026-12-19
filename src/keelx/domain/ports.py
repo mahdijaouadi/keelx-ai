@@ -62,10 +62,6 @@ class AlarmRepository(Protocol):
         Firing as pending. False, storing nothing, if the Alarm is no longer active."""
         ...
 
-    def expire(self, alarm_id: str) -> bool:
-        """Drop an active Alarm without firing it; False if it is no longer active."""
-        ...
-
 
 class SessionRepository(Protocol):
     def traders_with_pending(self) -> list[str]:

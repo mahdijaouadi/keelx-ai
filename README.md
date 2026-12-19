@@ -55,9 +55,9 @@ A Nudge wakes the Trader in a session of the `claude` command (installed and log
 
 ### Alarms
 
-A Trader schedules its own Wakes with time Alarms. keelx serves each Trader a Streamable HTTP MCP endpoint at `/traders/<id>/mcp`, and each session is configured with its own Trader's endpoint only. Its tools: `set_time_alarm` (exact date and time with a timezone offset, optional expiry, optional note), `list_alarms` and `cancel_alarm`. The endpoint only answers requests addressed to a loopback host.
+A Trader schedules its own Wakes with time Alarms. keelx serves each Trader a Streamable HTTP MCP endpoint at `/traders/<id>/mcp`, and each session is configured with its own Trader's endpoint only. Its tools: `set_time_alarm` (exact date and time with a timezone offset, optional note), `list_alarms` and `cancel_alarm`. The endpoint only answers requests addressed to a loopback host or keelx's bind address.
 
-The Scheduler fires each Alarm once, at its exact time, as a Firing that carries that time. Firings join the Trader's pending batch with Nudges: one arriving during a session goes into the next Wake, whose reason lists each Firing and Nudge with its time and age. An Alarm whose expiry passes before it fires (say, while keelx was stopped) is dropped. Alarms that came due while keelx was stopped fire at startup, with their original times.
+The Scheduler fires each Alarm once, at its exact time, as a Firing that carries that time. Firings join the Trader's pending batch with Nudges: one arriving during a session goes into the next Wake, whose reason lists each Firing and Nudge with its time and age. Alarms have no expiry: those that came due while keelx was stopped fire at startup, with their original times.
 
 ```sh
 curl localhost:8000/traders/swing/alarms                      # active Alarms, soonest first

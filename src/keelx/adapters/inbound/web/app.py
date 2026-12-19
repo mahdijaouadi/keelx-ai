@@ -114,7 +114,6 @@ class AlarmView(BaseModel):
     kind: str
     status: str
     fire_at: datetime
-    expires_at: datetime | None
     note: str | None
     created_at: datetime
 
@@ -126,7 +125,6 @@ class AlarmView(BaseModel):
             kind=alarm.kind,
             status=alarm.status,
             fire_at=alarm.fire_at,
-            expires_at=alarm.expires_at,
             note=alarm.note,
             created_at=alarm.created_at,
         )
