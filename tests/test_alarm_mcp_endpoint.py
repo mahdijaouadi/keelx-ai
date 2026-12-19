@@ -155,7 +155,9 @@ def test_the_api_lists_and_cancels_a_traders_alarms(world: World, client: TestCl
 
 def test_a_session_reaches_its_endpoint_when_keelx_binds_a_specific_address(world: World) -> None:
     settings = replace(world.settings, bind_address="192.168.1.5", port=9000)
-    core = build_core(settings, clock=world.clock, harness=world.harness)
+    core = build_core(
+        settings, clock=world.clock, harness=world.harness, broker=world.broker
+    )
     core.traders.create_trader("swing", AlpacaCredentials("K", "S"))
     core.nudges.nudge("swing", "Hello")
     core.runner.run_until_idle()

@@ -21,6 +21,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from pydantic import BaseModel, SecretStr
 
 from keelx.adapters.inbound.web.alarm_mcp import alarm_mcp_route, build_alarm_mcp
+from keelx.adapters.outbound.alpaca_broker import AlpacaBroker
 from keelx.adapters.outbound.claude_code_harness import ClaudeCodeHarness
 from keelx.adapters.outbound.system_clock import SystemClock
 from keelx.config.settings import Settings
@@ -40,7 +41,12 @@ logger = logging.getLogger("keelx")
 
 
 def build_production_core() -> Core:
-    return build_core(Settings.from_env(), clock=SystemClock(), harness=ClaudeCodeHarness())
+    return build_core(
+        Settings.from_env(),
+        clock=SystemClock(),
+        harness=ClaudeCodeHarness(),
+        broker=AlpacaBroker(),
+    )
 
 
 def get_core(request: Request) -> Core:

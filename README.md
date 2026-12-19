@@ -10,12 +10,14 @@ uv sync
 uv run uvicorn keelx.app:app     # or: uv run keelx
 ```
 
+The machine also needs the `claude` command (installed and logged in), which runs each session, and `uvx`, which runs each session's Alpaca MCP server on the Trader's paper account.
+
 Code layout (hexagonal):
 
 - `domain/`: the Trader, Alarms and Firings, Nudges, Sessions, the keelx transcript format and the ports (interfaces) the core needs.
 - `services/`: the application services, behind every inbound adapter.
 - `adapters/inbound/`: what drives the core (the FastAPI web API and each Trader's Alarm MCP endpoint).
-- `adapters/outbound/`: what the core drives, one implementation per port (SQLite Store, secrets files, system clock, Claude Code Harness).
+- `adapters/outbound/`: what the core drives, one implementation per port (SQLite Store, secrets files, system clock, Claude Code Harness, Alpaca Broker).
 - `config/`: settings, the single-worker guard and the Trader folder template.
 
 keelx refuses to start with more than one worker (`--workers` or `WEB_CONCURRENCY`): a second worker would fire every Alarm twice.

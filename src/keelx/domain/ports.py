@@ -1,6 +1,6 @@
 """Ports: the interfaces the core needs from the outside world.
 
-The Broker and MarketData ports are added by the tickets that first use them.
+The MarketData port is added by the ticket that first uses it.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Protocol
 
 from .alarm import Alarm, Firing
+from .broker import Account, Order, Position
 from .harness import HarnessRequest, HarnessResult
 from .trader import AlpacaCredentials, Trader
 from .wake import Nudge, Session, WakeBatch
@@ -123,3 +124,23 @@ class SecretStore(Protocol):
     def load_alpaca(self, trader_id: str) -> AlpacaCredentials | None: ...
 
     def delete_alpaca(self, trader_id: str) -> None: ...
+
+
+class Broker(Protocol):
+    """A Trader's brokerage account, reached with that Trader's own credentials.
+
+    Each call may raise if the broker cannot be reached or refuses the keys.
+    """
+
+    def account(self, credentials: AlpacaCredentials) -> Account: ...
+
+    def positions(self, credentials: AlpacaCredentials) -> list[Position]:
+        """The open positions, by symbol."""
+        ...
+
+    def orders(
+        self, credentials: AlpacaCredentials, start: datetime, end: datetime
+    ) -> list[Order]:
+        """Every order created at `start` or later and before `end`, oldest first,
+        whatever its status."""
+        ...

@@ -19,10 +19,11 @@ class HarnessRequest:
     input_message: str
     timeout: timedelta
     # The only MCP servers the session may use, by name. Each adapter turns
-    # these into its harness's own configuration.
-    mcp_servers: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # these into its harness's own configuration. They hold the Trader's
+    # credentials, so they are left out of the repr.
+    mcp_servers: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
     # Extra environment variables for the session.
-    env: dict[str, str] = field(default_factory=dict)
+    env: dict[str, str] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True)

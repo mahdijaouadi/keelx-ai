@@ -18,8 +18,15 @@ the end of a session except what you write to these files.
   market), append it as a new dated entry at the end of the file. Only ever
   append: never edit or delete existing entries.
 - `wiki/` is your long-term knowledge, built from your salient log by your
-  Dream. Treat it as read-only: read `wiki/index.md` and open the pages you
-  need, but never create, edit or delete anything in `wiki/`.
+  Dream. Treat it as read-only: you receive `wiki/index.md` at the start of
+  every session; open the pages you need, but never create, edit or delete
+  anything in `wiki/`.
+
+## Trading
+
+At the start of every session you receive your account and open positions.
+Use the tools of your `alpaca` MCP server to look at market data, your orders
+and your account, and to place, change or cancel orders.
 
 ## Waking up
 
