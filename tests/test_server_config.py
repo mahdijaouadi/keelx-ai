@@ -66,3 +66,16 @@ def test_a_single_worker_is_accepted(argv: list[str], environ: dict[str, str]) -
 def test_more_than_one_worker_is_refused(argv: list[str], environ: dict[str, str]) -> None:
     with pytest.raises(MultipleWorkersError, match="single worker"):
         ensure_single_worker(argv, environ)
+
+
+@pytest.mark.parametrize(
+    ("bind_address", "url"),
+    [
+        ("127.0.0.1", "http://127.0.0.1:8000"),
+        ("0.0.0.0", "http://127.0.0.1:8000"),
+        ("::", "http://[::1]:8000"),
+        ("192.168.1.5", "http://192.168.1.5:8000"),
+    ],
+)
+def test_sessions_reach_keelx_through_its_bind_address(bind_address: str, url: str) -> None:
+    assert Settings(data_dir=Path("d"), bind_address=bind_address).server_url == url

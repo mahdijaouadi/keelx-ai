@@ -12,9 +12,9 @@ uv run uvicorn keelx.app:app     # or: uv run keelx
 
 Code layout (hexagonal):
 
-- `domain/`: the Trader, Nudges, Sessions, the keelx transcript format and the ports (interfaces) the core needs.
+- `domain/`: the Trader, Alarms and Firings, Nudges, Sessions, the keelx transcript format and the ports (interfaces) the core needs.
 - `services/`: the application services, behind every inbound adapter.
-- `adapters/inbound/`: what drives the core (the FastAPI web API).
+- `adapters/inbound/`: what drives the core (the FastAPI web API and each Trader's Alarm MCP endpoint).
 - `adapters/outbound/`: what the core drives, one implementation per port (SQLite Store, secrets files, system clock, Claude Code Harness).
 - `config/`: settings, the single-worker guard and the Trader folder template.
 
@@ -28,10 +28,10 @@ Settings come from environment variables:
 | `KEELX_DATABASE_URL` | `sqlite:///<data dir>/keelx.db` | |
 | `KEELX_TELEMETRY_ENDPOINT` | unset | OpenTelemetry endpoint |
 | `KEELX_MAX_CONCURRENT_SESSIONS` | `2` | Sessions running at once, across all Traders |
-| `KEELX_BIND_ADDRESS` | `127.0.0.1` | Used by `uv run keelx`; with plain `uvicorn`, pass `--host` |
-| `KEELX_PORT` | `8000` | Used by `uv run keelx`; with plain `uvicorn`, pass `--port` |
+| `KEELX_BIND_ADDRESS` | `127.0.0.1` | Used by `uv run keelx`; with plain `uvicorn`, pass `--host` too |
+| `KEELX_PORT` | `8000` | Used by `uv run keelx`; with plain `uvicorn`, pass the same `--port` |
 
-v1 has no authentication: keep the bind address on localhost.
+v1 has no authentication: keep the bind address on localhost. Sessions reach their Alarm MCP endpoint at `http://<bind address>:<port>` (loopback for `0.0.0.0`), so when you start plain `uvicorn` with another `--host` or `--port`, set `KEELX_BIND_ADDRESS` and `KEELX_PORT` to match.
 
 ### Creating a Trader
 
@@ -52,6 +52,19 @@ curl localhost:8000/sessions/<session id>            # status, outcome, final_re
 ```
 
 A Nudge wakes the Trader in a session of the `claude` command (installed and logged in on the same machine), run headless in the Trader's folder. A Trader runs one session at a time: Nudges sent during a session are delivered together in its next Wake. A session that fails or runs past `session_timeout_minutes` (in `trader.toml`) drops its batch, without retry; the failure is recorded on the session. Each session's transcript is kept twice, under `logs/<trader id>/sessions/<session id>/`: `raw.log` (the harness's own output) and `transcript.json` (the harness-independent keelx transcript).
+
+### Alarms
+
+A Trader schedules its own Wakes with time Alarms. keelx serves each Trader a Streamable HTTP MCP endpoint at `/traders/<id>/mcp`, and each session is configured with its own Trader's endpoint only. Its tools: `set_time_alarm` (exact date and time with a timezone offset, optional expiry, optional note), `list_alarms` and `cancel_alarm`. The endpoint only answers requests addressed to a loopback host.
+
+The Scheduler fires each Alarm once, at its exact time, as a Firing that carries that time. Firings join the Trader's pending batch with Nudges: one arriving during a session goes into the next Wake, whose reason lists each Firing and Nudge with its time and age. An Alarm whose expiry passes before it fires (say, while keelx was stopped) is dropped. Alarms that came due while keelx was stopped fire at startup, with their original times.
+
+```sh
+curl localhost:8000/traders/swing/alarms                      # active Alarms, soonest first
+curl -X DELETE localhost:8000/traders/swing/alarms/<alarm id>  # 204; 404 if not active
+```
+
+Sessions also list the `firing_ids` they delivered.
 
 ## Tests
 

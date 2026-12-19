@@ -8,9 +8,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Protocol
 
+from .alarm import Alarm, Firing
 from .harness import HarnessRequest, HarnessResult
 from .trader import AlpacaCredentials, Trader
-from .wake import Nudge, Session
+from .wake import Nudge, Session, WakeBatch
 
 
 class Clock(Protocol):
@@ -32,15 +33,48 @@ class TraderRepository(Protocol):
 class NudgeRepository(Protocol):
     def add(self, nudge: Nudge) -> None: ...
 
-    def traders_with_pending(self) -> list[str]:
-        """IDs of the Traders that have Nudges no session has taken yet."""
+
+class AlarmRepository(Protocol):
+    def add(self, alarm: Alarm) -> None: ...
+
+    def get(self, trader_id: str, alarm_id: str) -> Alarm | None:
+        """The Alarm, only if it belongs to that Trader."""
+        ...
+
+    def list_active(self, trader_id: str) -> list[Alarm]:
+        """A Trader's active Alarms, soonest first."""
+        ...
+
+    def cancel(self, trader_id: str, alarm_id: str) -> bool:
+        """Cancel the Trader's Alarm if it is still active; False otherwise."""
+        ...
+
+    def due(self, now: datetime) -> list[Alarm]:
+        """Every Trader's active time Alarms due at `now` or earlier, soonest first."""
+        ...
+
+    def next_fire_at(self) -> datetime | None:
+        """When the soonest active time Alarm is due, if any."""
+        ...
+
+    def fire(self, firing: Firing) -> bool:
+        """In one transaction, mark the Firing's Alarm fired and store the
+        Firing as pending. False, storing nothing, if the Alarm is no longer active."""
+        ...
+
+    def expire(self, alarm_id: str) -> bool:
+        """Drop an active Alarm without firing it; False if it is no longer active."""
         ...
 
 
 class SessionRepository(Protocol):
-    def start_wake(self, session: Session) -> tuple[Nudge, ...]:
+    def traders_with_pending(self) -> list[str]:
+        """IDs of the Traders that have Nudges or Firings no session has taken yet."""
+        ...
+
+    def start_wake(self, session: Session) -> WakeBatch:
         """Store a new running Wake session and, in the same transaction, take
-        every pending Nudge of its Trader as its batch, oldest first."""
+        every pending Nudge and Firing of its Trader as its batch."""
         ...
 
     def finish(self, session: Session) -> None:
@@ -66,6 +100,9 @@ class Store(Protocol):
 
     @property
     def nudges(self) -> NudgeRepository: ...
+
+    @property
+    def alarms(self) -> AlarmRepository: ...
 
     @property
     def sessions(self) -> SessionRepository: ...

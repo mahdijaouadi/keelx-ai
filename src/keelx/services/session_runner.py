@@ -1,8 +1,8 @@
-"""The session runner: turns each Trader's pending Nudges into Wake sessions.
+"""The session runner: turns each Trader's pending Nudges and Firings into Wake sessions.
 
-A Trader runs one session at a time. Nudges that arrive while it is in a
-session stay pending and are delivered together in its next Wake, once the
-session ends. A session that crashes or times out drops its batch: the failure
+A Trader runs one session at a time. Nudges and Firings that arrive while it
+is in a session stay pending and are delivered together in its next Wake, once
+the session ends. A session that crashes or times out drops its batch: the failure
 is recorded on the Session and logged, and nothing is retried.
 
 In the server, `start()` runs a dispatch loop on a background thread and each
@@ -19,7 +19,7 @@ from dataclasses import replace
 
 from keelx.domain.harness import HarnessRequest, HarnessResult
 from keelx.domain.ports import Clock, Harness, Store
-from keelx.domain.wake import Nudge, Session
+from keelx.domain.wake import Session, WakeBatch
 
 from .trader_config import load_trader_config
 from .traders import TraderService
@@ -28,7 +28,15 @@ from .wake_input import build_wake_input
 
 logger = logging.getLogger("keelx.sessions")
 
-Wake = tuple[Session, tuple[Nudge, ...]]
+Wake = tuple[Session, WakeBatch]
+
+# The name a session knows keelx's own MCP server by: its Alarm tools.
+KEELX_MCP_SERVER = "keelx"
+
+
+def alarm_mcp_path(trader_id: str) -> str:
+    """Where keelx serves a Trader's own Alarm MCP endpoint."""
+    return f"/traders/{trader_id}/mcp"
 
 
 class SessionRunner:
@@ -40,12 +48,14 @@ class SessionRunner:
         clock: Clock,
         traders: TraderService,
         transcripts: TranscriptFiles,
+        server_url: str,
     ) -> None:
         self._store = store
         self._harness = harness
         self._clock = clock
         self._traders = traders
         self._transcripts = transcripts
+        self._server_url = server_url.rstrip("/")
         self._claim_lock = threading.Lock()
         self._work = threading.Event()
         self._stopping = threading.Event()
@@ -106,11 +116,11 @@ class SessionRunner:
                 ).start()
 
     def _claim_wakes(self) -> list[Wake]:
-        """Start a Wake session for every Trader with pending Nudges and no
-        running session, each taking all of its Trader's pending Nudges."""
+        """Start a Wake session for every Trader with pending Nudges or Firings
+        and no running session, each taking all of its Trader's pending items."""
         wakes: list[Wake] = []
         with self._claim_lock:
-            for trader_id in self._store.nudges.traders_with_pending():
+            for trader_id in self._store.sessions.traders_with_pending():
                 if self._store.sessions.running_for(trader_id) is not None:
                     continue
                 session = Session(
@@ -120,14 +130,19 @@ class SessionRunner:
                     status="running",
                     started_at=self._clock.now(),
                 )
-                nudges = self._store.sessions.start_wake(session)
-                wakes.append((replace(session, nudge_ids=tuple(n.id for n in nudges)), nudges))
+                batch = self._store.sessions.start_wake(session)
+                session = replace(
+                    session,
+                    nudge_ids=tuple(n.id for n in batch.nudges),
+                    firing_ids=tuple(f.id for f in batch.firings),
+                )
+                wakes.append((session, batch))
         return wakes
 
     def _run(self, wake: Wake) -> None:
-        session, nudges = wake
+        session, batch = wake
         try:
-            result = self._harness.run(self._request(session, nudges))
+            result = self._harness.run(self._request(session, batch))
         except Exception as exc:  # A broken adapter must not leave the Trader stuck.
             logger.exception("Session %s of Trader %s crashed", session.id, session.trader_id)
             finished = replace(session, outcome="failed", error=f"{type(exc).__name__}: {exc}")
@@ -151,18 +166,27 @@ class SessionRunner:
             self.notify()
         if finished.outcome != "succeeded":
             logger.warning(
-                "Session %s of Trader %s %s; its batch of %d Nudge(s) is dropped: %s",
-                session.id, session.trader_id, finished.outcome, len(nudges), finished.error,
+                "Session %s of Trader %s %s; its batch of %d Nudge(s) and %d Firing(s) "
+                "is dropped: %s",
+                session.id, session.trader_id, finished.outcome,
+                len(batch.nudges), len(batch.firings), finished.error,
             )
 
-    def _request(self, session: Session, nudges: tuple[Nudge, ...]) -> HarnessRequest:
+    def _request(self, session: Session, batch: WakeBatch) -> HarnessRequest:
         folder = self._traders.folder_of(session.trader_id)
         return HarnessRequest(
             session_id=session.id,
             trader_id=session.trader_id,
             working_dir=folder,
-            input_message=build_wake_input(folder, nudges, session.started_at),
+            input_message=build_wake_input(folder, batch, session.started_at),
             timeout=load_trader_config(folder).session_timeout,
+            # Only its own Trader's endpoint: a session never sees another's Alarms.
+            mcp_servers={
+                KEELX_MCP_SERVER: {
+                    "type": "http",
+                    "url": self._server_url + alarm_mcp_path(session.trader_id),
+                }
+            },
         )
 
     def _save_transcripts(self, session: Session, result: HarnessResult) -> None:

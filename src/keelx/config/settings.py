@@ -32,6 +32,15 @@ class Settings:
         return self.data_dir / "logs"
 
     @property
+    def server_url(self) -> str:
+        """How sessions on this machine reach keelx, for their Alarm MCP endpoint.
+        A wildcard bind address is reached through the loopback address."""
+        host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(self.bind_address, self.bind_address)
+        if ":" in host:
+            host = f"[{host}]"
+        return f"http://{host}:{self.port}"
+
+    @property
     def resolved_database_url(self) -> str:
         if self.database_url:
             return self.database_url

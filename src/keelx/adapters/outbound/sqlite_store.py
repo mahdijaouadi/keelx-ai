@@ -5,11 +5,12 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, closing, contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from keelx.domain.trader import Trader, TraderAlreadyExists
-from keelx.domain.wake import Nudge, Session
+from keelx.domain.alarm import Alarm, Firing
+from keelx.domain.wake import Nudge, Session, WakeBatch
 
 Connect = Callable[[], AbstractContextManager[sqlite3.Connection]]
 
@@ -41,6 +42,27 @@ CREATE TABLE IF NOT EXISTS nudges (
     session_id TEXT REFERENCES sessions (session_id)
 );
 CREATE INDEX IF NOT EXISTS nudges_by_session ON nudges (session_id, trader_id);
+-- Alarm and Firing times are UTC with microseconds, so they compare as text.
+CREATE TABLE IF NOT EXISTS alarms (
+    alarm_id TEXT PRIMARY KEY,
+    trader_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    fire_at TEXT NOT NULL,
+    expires_at TEXT,
+    note TEXT,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS active_alarms ON alarms (status, fire_at);
+CREATE INDEX IF NOT EXISTS alarms_by_trader ON alarms (trader_id, status);
+CREATE TABLE IF NOT EXISTS firings (
+    firing_id TEXT PRIMARY KEY,
+    trader_id TEXT NOT NULL,
+    alarm_id TEXT NOT NULL REFERENCES alarms (alarm_id),
+    fired_at TEXT NOT NULL,
+    session_id TEXT REFERENCES sessions (session_id)
+);
+CREATE INDEX IF NOT EXISTS firings_by_session ON firings (session_id, trader_id);
 """
 
 
@@ -60,6 +82,7 @@ class SqliteStore:
             db.executescript(_SCHEMA)
         self.traders = SqliteTraderRepository(self._connect)
         self.nudges = SqliteNudgeRepository(self._connect)
+        self.alarms = SqliteAlarmRepository(self._connect)
         self.sessions = SqliteSessionRepository(self._connect)
 
     @classmethod
@@ -119,12 +142,91 @@ class SqliteNudgeRepository:
                 (nudge.id, nudge.trader_id, nudge.message, nudge.created_at.isoformat()),
             )
 
-    def traders_with_pending(self) -> list[str]:
+
+_ALARM_COLUMNS = "alarm_id, trader_id, kind, fire_at, expires_at, note, status, created_at"
+
+
+class SqliteAlarmRepository:
+    def __init__(self, connect: Connect) -> None:
+        self._connect = connect
+
+    def add(self, alarm: Alarm) -> None:
         with self._connect() as db:
-            rows = db.execute(
-                "SELECT DISTINCT trader_id FROM nudges WHERE session_id IS NULL ORDER BY trader_id"
-            ).fetchall()
-        return [trader_id for (trader_id,) in rows]
+            db.execute(
+                f"INSERT INTO alarms ({_ALARM_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    alarm.id, alarm.trader_id, alarm.kind, _utc(alarm.fire_at),
+                    _utc(alarm.expires_at) if alarm.expires_at else None, alarm.note,
+                    alarm.status, _utc(alarm.created_at),
+                ),
+            )
+
+    def get(self, trader_id: str, alarm_id: str) -> Alarm | None:
+        found = self._select("WHERE trader_id = ? AND alarm_id = ?", (trader_id, alarm_id))
+        return found[0] if found else None
+
+    def list_active(self, trader_id: str) -> list[Alarm]:
+        return self._select(
+            "WHERE trader_id = ? AND status = 'active' ORDER BY fire_at, rowid", (trader_id,)
+        )
+
+    def cancel(self, trader_id: str, alarm_id: str) -> bool:
+        with self._connect() as db:
+            changed = db.execute(
+                "UPDATE alarms SET status = 'cancelled' "
+                "WHERE trader_id = ? AND alarm_id = ? AND status = 'active'",
+                (trader_id, alarm_id),
+            ).rowcount
+        return changed == 1
+
+    def due(self, now: datetime) -> list[Alarm]:
+        return self._select(
+            "WHERE status = 'active' AND kind = 'time' AND fire_at <= ? ORDER BY fire_at, rowid",
+            (_utc(now),),
+        )
+
+    def next_fire_at(self) -> datetime | None:
+        with self._connect() as db:
+            (fire_at,) = db.execute(
+                "SELECT MIN(fire_at) FROM alarms WHERE status = 'active' AND kind = 'time'"
+            ).fetchone()
+        return datetime.fromisoformat(fire_at) if fire_at else None
+
+    def fire(self, firing: Firing) -> bool:
+        with self._connect() as db:
+            changed = db.execute(
+                "UPDATE alarms SET status = 'fired' "
+                "WHERE trader_id = ? AND alarm_id = ? AND status = 'active'",
+                (firing.trader_id, firing.alarm_id),
+            ).rowcount
+            if changed != 1:
+                return False
+            db.execute(
+                "INSERT INTO firings (firing_id, trader_id, alarm_id, fired_at) VALUES (?, ?, ?, ?)",
+                (firing.id, firing.trader_id, firing.alarm_id, _utc(firing.fired_at)),
+            )
+        return True
+
+    def expire(self, alarm_id: str) -> bool:
+        with self._connect() as db:
+            changed = db.execute(
+                "UPDATE alarms SET status = 'expired' WHERE alarm_id = ? AND status = 'active'",
+                (alarm_id,),
+            ).rowcount
+        return changed == 1
+
+    def _select(self, where: str, params: tuple[str, ...]) -> list[Alarm]:
+        with self._connect() as db:
+            rows = db.execute(f"SELECT {_ALARM_COLUMNS} FROM alarms {where}", params).fetchall()
+        return [
+            Alarm(
+                id=alarm_id, trader_id=trader_id, kind=kind,
+                fire_at=datetime.fromisoformat(fire_at),
+                expires_at=datetime.fromisoformat(expires_at) if expires_at else None,
+                note=note, status=status, created_at=datetime.fromisoformat(created_at),
+            )
+            for (alarm_id, trader_id, kind, fire_at, expires_at, note, status, created_at) in rows
+        ]
 
 
 _SESSION_COLUMNS = (
@@ -136,7 +238,16 @@ class SqliteSessionRepository:
     def __init__(self, connect: Connect) -> None:
         self._connect = connect
 
-    def start_wake(self, session: Session) -> tuple[Nudge, ...]:
+    def traders_with_pending(self) -> list[str]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT trader_id FROM nudges WHERE session_id IS NULL "
+                "UNION SELECT trader_id FROM firings WHERE session_id IS NULL "
+                "ORDER BY trader_id"
+            ).fetchall()
+        return [trader_id for (trader_id,) in rows]
+
+    def start_wake(self, session: Session) -> WakeBatch:
         with self._connect() as db:
             db.execute(
                 f"INSERT INTO sessions ({_SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -150,15 +261,32 @@ class SqliteSessionRepository:
                 "UPDATE nudges SET session_id = ? WHERE trader_id = ? AND session_id IS NULL",
                 (session.id, session.trader_id),
             )
-            rows = db.execute(
+            db.execute(
+                "UPDATE firings SET session_id = ? WHERE trader_id = ? AND session_id IS NULL",
+                (session.id, session.trader_id),
+            )
+            nudges = db.execute(
                 "SELECT nudge_id, trader_id, message, created_at FROM nudges "
                 "WHERE session_id = ? ORDER BY created_at, rowid",
                 (session.id,),
             ).fetchall()
-        return tuple(
-            Nudge(id=nudge_id, trader_id=trader_id, message=message,
-                  created_at=datetime.fromisoformat(created_at))
-            for nudge_id, trader_id, message, created_at in rows
+            firings = db.execute(
+                "SELECT f.firing_id, f.trader_id, f.alarm_id, a.kind, f.fired_at, a.note "
+                "FROM firings f JOIN alarms a ON a.alarm_id = f.alarm_id "
+                "WHERE f.session_id = ? ORDER BY f.fired_at, f.rowid",
+                (session.id,),
+            ).fetchall()
+        return WakeBatch(
+            nudges=tuple(
+                Nudge(id=nudge_id, trader_id=trader_id, message=message,
+                      created_at=datetime.fromisoformat(created_at))
+                for nudge_id, trader_id, message, created_at in nudges
+            ),
+            firings=tuple(
+                Firing(id=firing_id, trader_id=trader_id, alarm_id=alarm_id, kind=kind,
+                       fired_at=datetime.fromisoformat(fired_at), note=note)
+                for firing_id, trader_id, alarm_id, kind, fired_at, note in firings
+            ),
         )
 
     def finish(self, session: Session) -> None:
@@ -202,12 +330,21 @@ class SqliteSessionRepository:
         with self._connect() as db:
             rows = db.execute(f"SELECT {_SESSION_COLUMNS} FROM sessions {where}", params).fetchall()
             nudges: dict[str, list[str]] = {}
+            firings: dict[str, list[str]] = {}
             for row in rows:
                 nudges[row[0]] = [
                     nudge_id
                     for (nudge_id,) in db.execute(
                         "SELECT nudge_id FROM nudges WHERE session_id = ? "
                         "ORDER BY created_at, rowid",
+                        (row[0],),
+                    ).fetchall()
+                ]
+                firings[row[0]] = [
+                    firing_id
+                    for (firing_id,) in db.execute(
+                        "SELECT firing_id FROM firings WHERE session_id = ? "
+                        "ORDER BY fired_at, rowid",
                         (row[0],),
                     ).fetchall()
                 ]
@@ -218,6 +355,7 @@ class SqliteSessionRepository:
                 started_at=datetime.fromisoformat(started_at),
                 ended_at=datetime.fromisoformat(ended_at) if ended_at else None,
                 nudge_ids=tuple(nudges[session_id]),
+                firing_ids=tuple(firings[session_id]),
             )
             for (session_id, trader_id, kind, status, outcome, final_reply, error,
                  started_at, ended_at) in rows
@@ -226,3 +364,8 @@ class SqliteSessionRepository:
 
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
+
+
+def _utc(value: datetime) -> str:
+    """Fixed-width UTC, so stored times order correctly as text."""
+    return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
