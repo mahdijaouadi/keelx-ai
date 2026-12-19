@@ -12,6 +12,7 @@ import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Request, status
@@ -22,6 +23,7 @@ from pydantic import BaseModel, SecretStr
 
 from keelx.adapters.inbound.web.alarm_mcp import alarm_mcp_route, build_alarm_mcp
 from keelx.adapters.outbound.alpaca_broker import AlpacaBroker
+from keelx.adapters.outbound.alpaca_market_data import AlpacaMarketData
 from keelx.adapters.outbound.claude_code_harness import ClaudeCodeHarness
 from keelx.adapters.outbound.system_clock import SystemClock
 from keelx.config.settings import Settings
@@ -46,6 +48,7 @@ def build_production_core() -> Core:
         clock=SystemClock(),
         harness=ClaudeCodeHarness(),
         broker=AlpacaBroker(),
+        market_data=AlpacaMarketData(),
     )
 
 
@@ -119,20 +122,31 @@ class AlarmView(BaseModel):
     trader_id: str
     kind: str
     status: str
-    fire_at: datetime
     note: str | None
     created_at: datetime
+    # Time Alarms only.
+    fire_at: datetime | None
+    # Price Alarms only.
+    symbol: str | None
+    level: Decimal | None
+    direction: str | None
+    checkpoint: datetime | None
 
     @classmethod
     def of(cls, alarm: Alarm) -> AlarmView:
+        price = alarm.price
         return cls(
             id=alarm.id,
             trader_id=alarm.trader_id,
             kind=alarm.kind,
             status=alarm.status,
-            fire_at=alarm.fire_at,
             note=alarm.note,
             created_at=alarm.created_at,
+            fire_at=alarm.fire_at,
+            symbol=price.symbol if price else None,
+            level=price.level if price else None,
+            direction=price.direction if price else None,
+            checkpoint=alarm.checkpoint,
         )
 
 
@@ -163,9 +177,13 @@ def create_app(core_factory: Callable[[], Core] = build_production_core) -> Fast
         try:
             core.runner.start()
             try:
-                async with alarm_mcp.run():
-                    logger.info("keelx started with data folder %s", core.settings.data_dir)
-                    yield
+                core.watcher.start()
+                try:
+                    async with alarm_mcp.run():
+                        logger.info("keelx started with data folder %s", core.settings.data_dir)
+                        yield
+                finally:
+                    core.watcher.stop()
             finally:
                 core.runner.stop()
         finally:

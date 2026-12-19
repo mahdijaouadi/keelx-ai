@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Any
 
 from mcp.server.mcpserver import Context, MCPServer
@@ -25,7 +26,7 @@ from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
 from keelx.core import Core
-from keelx.domain.alarm import Alarm, AlarmNotFound, InvalidAlarm
+from keelx.domain.alarm import Alarm, AlarmNotFound, InvalidAlarm, PriceDirection
 from keelx.domain.trader import InvalidTraderId, TraderNotFound
 from keelx.services.session_runner import alarm_mcp_path
 
@@ -34,8 +35,10 @@ _LOOPBACK_HOSTS = ["127.0.0.1", "127.0.0.1:*", "localhost", "localhost:*", "[::1
 _DOMAIN_ERRORS = (AlarmNotFound, InvalidAlarm, InvalidTraderId, TraderNotFound)
 
 INSTRUCTIONS = (
-    "Your Alarms wake you up in a new session. A time Alarm fires once, at its exact "
-    "fire time. Give times in ISO 8601 with a timezone offset."
+    "Your Alarms wake you up in a new session. Each fires once. A time Alarm fires at "
+    "its exact fire time; give times in ISO 8601 with a timezone offset. A price Alarm "
+    "fires the first time a 5-minute bar reaches its level, checked at your price-check "
+    "interval during market hours, and tells you that bar's time."
 )
 
 
@@ -63,8 +66,31 @@ def build_alarm_mcp(core: Core) -> StreamableHTTPSessionManager:
         return _view(alarm)
 
     @server.tool()
+    def set_price_alarm(
+        symbol: Annotated[str, Field(description="US stock ticker, e.g. AAPL")],
+        level: Annotated[Decimal, Field(description="The price level, in dollars")],
+        direction: Annotated[
+            PriceDirection,
+            Field(description="up: fire when the price trades at or above the level; "
+                  "down: at or below it"),
+        ],
+        ctx: Context,
+        note: Annotated[
+            str | None, Field(description="Optional: why you set it, shown to you when it fires")
+        ] = None,
+    ) -> dict[str, Any]:
+        """Set a one-shot Alarm that wakes you when a stock's price reaches a level.
+        Checked from now on: if the price is already past the level, it fires at
+        the next check."""
+        with _as_tool_errors():
+            alarm = core.alarms.set_price_alarm(
+                _trader_of(ctx), symbol, level, direction, note=note
+            )
+        return _view(alarm)
+
+    @server.tool()
     def list_alarms(ctx: Context) -> list[dict[str, Any]]:
-        """List your active Alarms, soonest first."""
+        """List your active Alarms: time Alarms soonest first, then price Alarms."""
         with _as_tool_errors():
             return [_view(a) for a in core.alarms.list_alarms(_trader_of(ctx))]
 
@@ -130,9 +156,12 @@ def _as_tool_errors() -> Iterator[None]:
 
 
 def _view(alarm: Alarm) -> dict[str, Any]:
-    return {
-        "id": alarm.id,
-        "kind": alarm.kind,
-        "fire_at": alarm.fire_at.isoformat(),
-        "note": alarm.note,
-    }
+    view: dict[str, Any] = {"id": alarm.id, "kind": alarm.kind}
+    if alarm.fire_at is not None:
+        view["fire_at"] = alarm.fire_at.isoformat()
+    if alarm.price is not None:
+        view["symbol"] = alarm.price.symbol
+        view["level"] = str(alarm.price.level)
+        view["direction"] = alarm.price.direction
+    view["note"] = alarm.note
+    return view

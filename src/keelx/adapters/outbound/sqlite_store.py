@@ -6,10 +6,12 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, closing, contextmanager
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
+from typing import cast
 
 from keelx.domain.trader import Trader, TraderAlreadyExists
-from keelx.domain.alarm import Alarm, Firing
+from keelx.domain.alarm import Alarm, Firing, PriceDirection, PriceLevel
 from keelx.domain.wake import Nudge, Session, WakeBatch
 
 Connect = Callable[[], AbstractContextManager[sqlite3.Connection]]
@@ -43,14 +45,19 @@ CREATE TABLE IF NOT EXISTS nudges (
 );
 CREATE INDEX IF NOT EXISTS nudges_by_session ON nudges (session_id, trader_id);
 -- Alarm and Firing times are UTC with microseconds, so they compare as text.
+-- A time Alarm has fire_at; a price Alarm has symbol, level, direction and checkpoint.
 CREATE TABLE IF NOT EXISTS alarms (
     alarm_id TEXT PRIMARY KEY,
     trader_id TEXT NOT NULL,
     kind TEXT NOT NULL,
-    fire_at TEXT NOT NULL,
+    fire_at TEXT,
     note TEXT,
     status TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    symbol TEXT,
+    level TEXT,
+    direction TEXT,
+    checkpoint TEXT
 );
 CREATE INDEX IF NOT EXISTS active_alarms ON alarms (status, fire_at);
 CREATE INDEX IF NOT EXISTS alarms_by_trader ON alarms (trader_id, status);
@@ -63,6 +70,27 @@ CREATE TABLE IF NOT EXISTS firings (
 );
 CREATE INDEX IF NOT EXISTS firings_by_session ON firings (session_id, trader_id);
 """
+
+
+def _migrate(db: sqlite3.Connection) -> None:
+    """Bring a database made by an older keelx up to the current schema."""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(alarms)")}
+    if columns and "checkpoint" not in columns:
+        # Before price Alarms, fire_at was NOT NULL: rebuild the table without
+        # that constraint, in one transaction, so a crash midway changes nothing.
+        # Index names move with a renamed table, so drop them first.
+        db.executescript(
+            "BEGIN;"
+            "DROP INDEX IF EXISTS active_alarms;"
+            "DROP INDEX IF EXISTS alarms_by_trader;"
+            "ALTER TABLE alarms RENAME TO alarms_before_price;"
+            + _SCHEMA
+            + "INSERT INTO alarms (alarm_id, trader_id, kind, fire_at, note, status, created_at) "
+            "SELECT alarm_id, trader_id, kind, fire_at, note, status, created_at "
+            "FROM alarms_before_price ORDER BY rowid;"
+            "DROP TABLE alarms_before_price;"
+            "COMMIT;"
+        )
 
 
 def sqlite_path_from_url(url: str) -> Path:
@@ -78,6 +106,7 @@ class SqliteStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._path = path
         with self._connect() as db:
+            _migrate(db)
             db.executescript(_SCHEMA)
         self.traders = SqliteTraderRepository(self._connect)
         self.nudges = SqliteNudgeRepository(self._connect)
@@ -142,7 +171,12 @@ class SqliteNudgeRepository:
             )
 
 
-_ALARM_COLUMNS = "alarm_id, trader_id, kind, fire_at, note, status, created_at"
+_ALARM_COLUMNS = (
+    "alarm_id, trader_id, kind, fire_at, note, status, created_at, "
+    "symbol, level, direction, checkpoint"
+)
+# Time Alarms soonest first, then price Alarms oldest first.
+_ALARM_ORDER = "ORDER BY fire_at IS NULL, fire_at, created_at, rowid"
 
 
 class SqliteAlarmRepository:
@@ -151,11 +185,16 @@ class SqliteAlarmRepository:
 
     def add(self, alarm: Alarm) -> None:
         with self._connect() as db:
+            price = alarm.price
             db.execute(
-                f"INSERT INTO alarms ({_ALARM_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                f"INSERT INTO alarms ({_ALARM_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    alarm.id, alarm.trader_id, alarm.kind, _utc(alarm.fire_at), alarm.note,
-                    alarm.status, _utc(alarm.created_at),
+                    alarm.id, alarm.trader_id, alarm.kind, _utc_or_none(alarm.fire_at),
+                    alarm.note, alarm.status, _utc(alarm.created_at),
+                    price.symbol if price else None,
+                    str(price.level) if price else None,
+                    price.direction if price else None,
+                    _utc_or_none(alarm.checkpoint),
                 ),
             )
 
@@ -164,9 +203,21 @@ class SqliteAlarmRepository:
         return found[0] if found else None
 
     def list_active(self, trader_id: str) -> list[Alarm]:
+        return self._select(f"WHERE trader_id = ? AND status = 'active' {_ALARM_ORDER}", (trader_id,))
+
+    def active_price_alarms(self, trader_id: str) -> list[Alarm]:
         return self._select(
-            "WHERE trader_id = ? AND status = 'active' ORDER BY fire_at, rowid", (trader_id,)
+            "WHERE trader_id = ? AND status = 'active' AND kind = 'price' ORDER BY created_at, rowid",
+            (trader_id,),
         )
+
+    def advance_checkpoint(self, trader_id: str, alarm_id: str, checkpoint: datetime) -> None:
+        with self._connect() as db:
+            db.execute(
+                "UPDATE alarms SET checkpoint = ? WHERE trader_id = ? AND alarm_id = ? "
+                "AND kind = 'price' AND status = 'active' AND checkpoint < ?",
+                (_utc(checkpoint), trader_id, alarm_id, _utc(checkpoint)),
+            )
 
     def cancel(self, trader_id: str, alarm_id: str) -> bool:
         with self._connect() as db:
@@ -211,11 +262,20 @@ class SqliteAlarmRepository:
         return [
             Alarm(
                 id=alarm_id, trader_id=trader_id, kind=kind,
-                fire_at=datetime.fromisoformat(fire_at),
+                fire_at=_datetime_or_none(fire_at),
+                price=_price_level(symbol, level, direction),
+                checkpoint=_datetime_or_none(checkpoint),
                 note=note, status=status, created_at=datetime.fromisoformat(created_at),
             )
-            for (alarm_id, trader_id, kind, fire_at, note, status, created_at) in rows
+            for (alarm_id, trader_id, kind, fire_at, note, status, created_at,
+                 symbol, level, direction, checkpoint) in rows
         ]
+
+
+def _price_level(symbol: str | None, level: str | None, direction: str | None) -> PriceLevel | None:
+    if symbol is None or level is None or direction is None:
+        return None
+    return PriceLevel(symbol=symbol, level=Decimal(level), direction=cast(PriceDirection, direction))
 
 
 _SESSION_COLUMNS = (
@@ -260,7 +320,8 @@ class SqliteSessionRepository:
                 (session.id,),
             ).fetchall()
             firings = db.execute(
-                "SELECT f.firing_id, f.trader_id, f.alarm_id, a.kind, f.fired_at, a.note "
+                "SELECT f.firing_id, f.trader_id, f.alarm_id, a.kind, f.fired_at, a.note, "
+                "a.symbol, a.level, a.direction "
                 "FROM firings f JOIN alarms a ON a.alarm_id = f.alarm_id "
                 "WHERE f.session_id = ? ORDER BY f.fired_at, f.rowid",
                 (session.id,),
@@ -273,8 +334,10 @@ class SqliteSessionRepository:
             ),
             firings=tuple(
                 Firing(id=firing_id, trader_id=trader_id, alarm_id=alarm_id, kind=kind,
-                       fired_at=datetime.fromisoformat(fired_at), note=note)
-                for firing_id, trader_id, alarm_id, kind, fired_at, note in firings
+                       fired_at=datetime.fromisoformat(fired_at), note=note,
+                       price=_price_level(symbol, level, direction))
+                for (firing_id, trader_id, alarm_id, kind, fired_at, note,
+                     symbol, level, direction) in firings
             ),
         )
 
@@ -353,6 +416,14 @@ class SqliteSessionRepository:
 
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
+
+
+def _utc_or_none(value: datetime | None) -> str | None:
+    return _utc(value) if value else None
+
+
+def _datetime_or_none(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value else None
 
 
 def _utc(value: datetime) -> str:

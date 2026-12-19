@@ -11,13 +11,14 @@ from dataclasses import dataclass
 from keelx.adapters.outbound.file_secrets import FileSecretStore
 from keelx.adapters.outbound.sqlite_store import SqliteStore
 from keelx.config.settings import Settings
-from keelx.domain.ports import Broker, Clock, Harness, SecretStore, Store
+from keelx.domain.ports import Broker, Clock, Harness, MarketData, SecretStore, Store
 from keelx.services.alarms import AlarmService
 from keelx.services.scheduler import Scheduler
 from keelx.services.session_runner import SessionRunner
 from keelx.services.traders import TraderService
 from keelx.services.transcripts import TranscriptFiles
 from keelx.services.wakes import NudgeService, SessionService
+from keelx.services.watcher import Watcher
 
 
 @dataclass
@@ -30,12 +31,18 @@ class Core:
     sessions: SessionService
     alarms: AlarmService
     scheduler: Scheduler
+    watcher: Watcher
     runner: SessionRunner
     transcripts: TranscriptFiles
 
 
 def build_core(
-    settings: Settings, *, clock: Clock, harness: Harness, broker: Broker
+    settings: Settings,
+    *,
+    clock: Clock,
+    harness: Harness,
+    broker: Broker,
+    market_data: MarketData,
 ) -> Core:
     for folder in (settings.data_dir, settings.traders_dir, settings.secrets_dir, settings.logs_dir):
         folder.mkdir(parents=True, exist_ok=True)
@@ -67,6 +74,14 @@ def build_core(
             store=store, clock=clock, traders=traders, on_change=scheduler.notify
         ),
         scheduler=scheduler,
+        watcher=Watcher(
+            store=store,
+            clock=clock,
+            market_data=market_data,
+            secrets=secrets,
+            traders=traders,
+            runner=runner,
+        ),
         runner=runner,
         transcripts=transcripts,
     )

@@ -1,16 +1,14 @@
-"""Ports: the interfaces the core needs from the outside world.
-
-The MarketData port is added by the ticket that first uses it.
-"""
+"""Ports: the interfaces the core needs from the outside world."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol
 
 from .alarm import Alarm, Firing
 from .broker import Account, Order, Position
 from .harness import HarnessRequest, HarnessResult
+from .market import Bar, MarketDay
 from .trader import AlpacaCredentials, Trader
 from .wake import Nudge, Session, WakeBatch
 
@@ -43,7 +41,17 @@ class AlarmRepository(Protocol):
         ...
 
     def list_active(self, trader_id: str) -> list[Alarm]:
-        """A Trader's active Alarms, soonest first."""
+        """A Trader's active Alarms: time Alarms soonest first, then price
+        Alarms oldest first."""
+        ...
+
+    def active_price_alarms(self, trader_id: str) -> list[Alarm]:
+        """A Trader's active price Alarms, oldest first."""
+        ...
+
+    def advance_checkpoint(self, trader_id: str, alarm_id: str, checkpoint: datetime) -> None:
+        """Move an active price Alarm's Checkpoint forward to `checkpoint`.
+        A Checkpoint never moves back."""
         ...
 
     def cancel(self, trader_id: str, alarm_id: str) -> bool:
@@ -143,4 +151,22 @@ class Broker(Protocol):
     ) -> list[Order]:
         """Every order created at `start` or later and before `end`, oldest first,
         whatever its status."""
+        ...
+
+
+class MarketData(Protocol):
+    """Prices and the market calendar, reached with one Trader's own credentials.
+
+    Each call may raise if the provider cannot be reached or refuses the keys.
+    """
+
+    def bars(
+        self, credentials: AlpacaCredentials, symbol: str, start: datetime, end: datetime
+    ) -> list[Bar]:
+        """The symbol's 5-minute bars that start at `start` or later and before
+        `end`, oldest first. The last one may still be in progress."""
+        ...
+
+    def calendar(self, credentials: AlpacaCredentials, start: date, end: date) -> list[MarketDay]:
+        """The trading days from `start` to `end`, both included, oldest first."""
         ...

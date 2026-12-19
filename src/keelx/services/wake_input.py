@@ -90,11 +90,18 @@ def _position(position: Position) -> str:
 
 def _active_alarms(alarms: list[Alarm]) -> str:
     lines = [
-        f"- {alarm.kind} Alarm {alarm.id}, due {_time(alarm.fire_at)}"
+        f"- {alarm.kind} Alarm {alarm.id}, {_condition(alarm)}"
         + (f", with your note:\n{_indent(alarm.note)}" if alarm.note else "")
         for alarm in alarms
     ]
     return "# Your active Alarms\n\n" + ("\n".join(lines) or "None.")
+
+
+def _condition(alarm: Alarm) -> str:
+    if alarm.price is not None:
+        return f"when {alarm.price.describe()}"
+    assert alarm.fire_at is not None, "a time Alarm"
+    return f"due {_time(alarm.fire_at)}"
 
 
 def _money(amount: Decimal, *, signed: bool = False) -> str:
@@ -114,8 +121,9 @@ def _nudge_reason(nudge: Nudge, now: datetime) -> str:
 
 
 def _firing_reason(firing: Firing, now: datetime) -> str:
+    reached = f" ({firing.price.describe()})" if firing.price is not None else ""
     reason = (
-        f"- Your {firing.kind} Alarm {firing.alarm_id} fired {_time(firing.fired_at)} "
+        f"- Your {firing.kind} Alarm {firing.alarm_id}{reached} fired {_time(firing.fired_at)} "
         f"({_age(now - firing.fired_at)})"
     )
     return reason + (f", with your note:\n{_indent(firing.note)}" if firing.note else ".")

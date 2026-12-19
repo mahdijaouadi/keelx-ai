@@ -1,19 +1,19 @@
 """Fakes for every external port of the keelx core.
 
 Tests wire these into the core together with a real SQLite database in a
-temp file. Fakes grow with the ports: the MarketData port gains its methods
-in the ticket that first uses it.
+temp file.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from keelx.domain.broker import Account, Order, Position
 from keelx.domain.harness import HarnessRequest, HarnessResult
+from keelx.domain.market import Bar, MarketDay
 from keelx.domain.trader import AlpacaCredentials
 from keelx.domain.transcript import Event, Message, Transcript, Usage
 from keelx.domain.wake import SessionOutcome
@@ -86,9 +86,63 @@ class FakeBroker:
         )
 
 
+def regular_day(day: date) -> MarketDay:
+    """A full winter session: 09:30 to 16:00 in New York, 14:30 to 21:00 UTC."""
+    return MarketDay(
+        date=day,
+        open=datetime(day.year, day.month, day.day, 14, 30, tzinfo=timezone.utc),
+        close=datetime(day.year, day.month, day.day, 21, 0, tzinfo=timezone.utc),
+    )
+
+
+def _weekdays_of_january_2026() -> list[MarketDay]:
+    days = (date(2026, 1, 1) + timedelta(days=i) for i in range(31))
+    return [regular_day(d) for d in days if d.weekday() < 5]
+
+
+@dataclass(frozen=True)
+class BarsCall:
+    api_key: str
+    symbol: str
+    start: datetime
+    end: datetime
+
+
 @dataclass
 class FakeMarketData:
-    """Scripted bars and market calendar."""
+    """Scripted bars and market calendar. By default the market is open on
+    every weekday of January 2026, for a full session, and no symbol has bars."""
+
+    days: list[MarketDay] = field(default_factory=_weekdays_of_january_2026)
+    bars_by_symbol: dict[str, list[Bar]] = field(default_factory=dict)
+    # Raised by every call, to act like an unreachable provider.
+    error: Exception | None = None
+    bars_calls: list[BarsCall] = field(default_factory=list)
+
+    def script_bar(self, symbol: str, time: datetime, *, high: str, low: str) -> None:
+        """A 5-minute bar starting at `time`, ranging from `low` to `high`."""
+        bar = Bar(
+            time=time, open=Decimal(low), high=Decimal(high), low=Decimal(low), close=Decimal(high)
+        )
+        self.bars_by_symbol.setdefault(symbol, []).append(bar)
+
+    def bars(
+        self, credentials: AlpacaCredentials, symbol: str, start: datetime, end: datetime
+    ) -> list[Bar]:
+        self.bars_calls.append(BarsCall(credentials.api_key, symbol, start, end))
+        if self.error is not None:
+            raise self.error
+        assert start.tzinfo is not None and end.tzinfo is not None
+        return sorted(
+            (b for b in self.bars_by_symbol.get(symbol, []) if start <= b.time < end),
+            key=lambda b: b.time,
+        )
+
+    def calendar(self, credentials: AlpacaCredentials, start: date, end: date) -> list[MarketDay]:
+        if self.error is not None:
+            raise self.error
+        return [d for d in self.days if start <= d.date <= end]
+
 
 
 @dataclass
