@@ -83,14 +83,14 @@ def test_a_firing_during_a_running_session_goes_into_the_next_wake(world: World)
         world.core.scheduler.fire_due()
         world.core.runner.run_until_idle()  # must not start a second session
 
-    world.core.alarms.set_time_alarm("swing", at(15), note="Market check")
+    alarm = world.core.alarms.set_time_alarm("swing", at(15), note="Market check")
     world.harness.script(during=alarm_fires_meanwhile)
     nudge = world.core.nudges.nudge("swing", "Hello")
     world.core.runner.run_until_idle()
 
     first, second = world.harness.requests
-    assert "Market check" not in first.input_message
-    assert "Market check" in second.input_message
+    assert f"{alarm.id} fired" not in first.input_message
+    assert f"{alarm.id} fired" in second.input_message
     assert "Hello" not in second.input_message
     assert world.harness.most_running_at_once == {"swing": 1}
     first_session, second_session = world.core.sessions.list_for_trader("swing")
@@ -152,12 +152,10 @@ def test_each_session_is_given_only_its_own_traders_alarm_endpoint(world: World)
 
     world.core.runner.run_until_idle()
 
-    by_trader = {r.trader_id: r.mcp_servers for r in world.harness.requests}
+    by_trader = {r.trader_id: r.mcp_servers["keelx"] for r in world.harness.requests}
     assert by_trader == {
-        "swing": {"keelx": {"type": "http", "url": "http://127.0.0.1:8000/traders/swing/mcp"}},
-        "intraday": {
-            "keelx": {"type": "http", "url": "http://127.0.0.1:8000/traders/intraday/mcp"}
-        },
+        "swing": {"type": "http", "url": "http://127.0.0.1:8000/traders/swing/mcp"},
+        "intraday": {"type": "http", "url": "http://127.0.0.1:8000/traders/intraday/mcp"},
     }
 
 

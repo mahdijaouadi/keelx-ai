@@ -24,7 +24,9 @@ class World:
 
     def restart(self) -> Core:
         """Simulate a server restart: a fresh core on the same data folder."""
-        self.core = build_core(self.settings, clock=self.clock, harness=self.harness)
+        self.core = build_core(
+            self.settings, clock=self.clock, harness=self.harness, broker=self.broker
+        )
         return self.core
 
 
@@ -33,11 +35,12 @@ def world(tmp_path: Path) -> World:
     settings = Settings(data_dir=tmp_path / "keelx-data")
     clock = FakeClock()
     harness = FakeHarness()
+    broker = FakeBroker()
     return World(
         settings=settings,
         clock=clock,
-        broker=FakeBroker(),
+        broker=broker,
         market_data=FakeMarketData(),
         harness=harness,
-        core=build_core(settings, clock=clock, harness=harness),
+        core=build_core(settings, clock=clock, harness=harness, broker=broker),
     )

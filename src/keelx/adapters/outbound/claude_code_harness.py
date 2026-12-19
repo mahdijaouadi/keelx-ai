@@ -14,6 +14,8 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 from typing import Any
 
 from keelx.domain.harness import HarnessRequest, HarnessResult
@@ -32,53 +34,59 @@ class ClaudeCodeHarness:
                 transcript=Transcript(input=request.input_message),
                 error=f"The {self._executable!r} command was not found on PATH",
             )
-        command = [
-            executable,
-            "--print",
-            "--output-format", "stream-json",
-            "--verbose",
-            "--no-session-persistence",
-            # Only this session's MCP servers, and none of the operator's own settings.
-            "--strict-mcp-config",
-            "--mcp-config", json.dumps({"mcpServers": request.mcp_servers}),
-            "--setting-sources", "project,local",
-            # Headless, a tool call needing permission is refused: allow every
-            # tool of the MCP servers this session was given. Kept before
-            # another option, which ends the flag's list of values.
-            *(
-                ["--allowedTools", ",".join(f"mcp__{name}" for name in request.mcp_servers)]
-                if request.mcp_servers
-                else []
-            ),
-            # The Trader keeps its memory by editing files in its own folder.
-            "--permission-mode", "acceptEdits",
-        ]
-        process = subprocess.Popen(
-            command,
-            cwd=request.working_dir,
-            env={**os.environ, **request.env},
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            # Its own process group, so a timeout stops claude and everything it started.
-            **_new_process_group(),
-        )
-        timed_out = False
+        # The MCP config holds the Trader's keys: pass it in a file only this
+        # user can read, not on the command line, where any process can see it.
+        mcp_config = _write_private_json({"mcpServers": request.mcp_servers})
         try:
-            stdout, stderr = process.communicate(
-                request.input_message, timeout=request.timeout.total_seconds()
+            command = [
+                executable,
+                "--print",
+                "--output-format", "stream-json",
+                "--verbose",
+                "--no-session-persistence",
+                # Only this session's MCP servers, and none of the operator's own settings.
+                "--strict-mcp-config",
+                "--mcp-config", str(mcp_config),
+                "--setting-sources", "project,local",
+                # Headless, a tool call needing permission is refused: allow every
+                # tool of the MCP servers this session was given. Kept before
+                # another option, which ends the flag's list of values.
+                *(
+                    ["--allowedTools", ",".join(f"mcp__{name}" for name in request.mcp_servers)]
+                    if request.mcp_servers
+                    else []
+                ),
+                # The Trader keeps its memory by editing files in its own folder.
+                "--permission-mode", "acceptEdits",
+            ]
+            process = subprocess.Popen(
+                command,
+                cwd=request.working_dir,
+                env={**os.environ, **request.env},
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                # Its own process group, so a timeout stops claude and everything it started.
+                **_new_process_group(),
             )
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            _kill_process_group(process)
+            timed_out = False
             try:
-                stdout, stderr = process.communicate(timeout=_GRACE_SECONDS)
+                stdout, stderr = process.communicate(
+                    request.input_message, timeout=request.timeout.total_seconds()
+                )
             except subprocess.TimeoutExpired:
-                # A grandchild still holds the pipes open: give up on the rest of the output.
-                stdout, stderr = "", ""
+                timed_out = True
+                _kill_process_group(process)
+                try:
+                    stdout, stderr = process.communicate(timeout=_GRACE_SECONDS)
+                except subprocess.TimeoutExpired:
+                    # A grandchild still holds the pipes open: give up on the rest of the output.
+                    stdout, stderr = "", ""
+        finally:
+            mcp_config.unlink(missing_ok=True)
 
         transcript, result_event = parse_stream_json(request.input_message, stdout)
         if timed_out:
@@ -101,6 +109,14 @@ class ClaudeCodeHarness:
 
 
 _GRACE_SECONDS = 10
+
+
+def _write_private_json(data: dict[str, Any]) -> Path:
+    """Write `data` to a new temp file readable by this user only (mkstemp's mode is 0600)."""
+    fd, name = tempfile.mkstemp(prefix="keelx-mcp-", suffix=".json")
+    with os.fdopen(fd, "w", encoding="utf-8") as file:
+        json.dump(data, file)
+    return Path(name)
 
 
 def _new_process_group() -> dict[str, Any]:

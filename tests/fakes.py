@@ -1,8 +1,8 @@
 """Fakes for every external port of the keelx core.
 
 Tests wire these into the core together with a real SQLite database in a
-temp file. Fakes grow with the ports: the Broker and MarketData ports gain
-their methods in the tickets that first use them.
+temp file. Fakes grow with the ports: the MarketData port gains its methods
+in the ticket that first uses it.
 """
 
 from __future__ import annotations
@@ -10,8 +10,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
+from keelx.domain.broker import Account, Order, Position
 from keelx.domain.harness import HarnessRequest, HarnessResult
+from keelx.domain.trader import AlpacaCredentials
 from keelx.domain.transcript import Event, Message, Transcript, Usage
 from keelx.domain.wake import SessionOutcome
 
@@ -30,8 +33,57 @@ class FakeClock:
 
 
 @dataclass
+class _ScriptedAccount:
+    account: Account
+    positions: list[Position]
+    orders: list[Order]
+
+
+DEFAULT_ACCOUNT = Account(
+    equity=Decimal(100_000), cash=Decimal(100_000), buying_power=Decimal(200_000)
+)
+
+
+@dataclass
 class FakeBroker:
-    """Scripted account, positions and orders."""
+    """Scripted account, positions and orders, per API key. An unscripted key
+    has a fresh account with no positions and no orders."""
+
+    accounts: dict[str, _ScriptedAccount] = field(default_factory=dict)
+    # Raised by every call, to act like an unreachable broker.
+    error: Exception | None = None
+    # The API key of each call, in order.
+    calls: list[str] = field(default_factory=list)
+
+    def script(
+        self,
+        api_key: str,
+        *,
+        account: Account = DEFAULT_ACCOUNT,
+        positions: list[Position] | None = None,
+        orders: list[Order] | None = None,
+    ) -> None:
+        self.accounts[api_key] = _ScriptedAccount(account, positions or [], orders or [])
+
+    def _scripted(self, credentials: AlpacaCredentials) -> _ScriptedAccount:
+        self.calls.append(credentials.api_key)
+        if self.error is not None:
+            raise self.error
+        return self.accounts.get(credentials.api_key, _ScriptedAccount(DEFAULT_ACCOUNT, [], []))
+
+    def account(self, credentials: AlpacaCredentials) -> Account:
+        return self._scripted(credentials).account
+
+    def positions(self, credentials: AlpacaCredentials) -> list[Position]:
+        return list(self._scripted(credentials).positions)
+
+    def orders(
+        self, credentials: AlpacaCredentials, start: datetime, end: datetime
+    ) -> list[Order]:
+        orders = self._scripted(credentials).orders
+        return sorted(
+            (o for o in orders if start <= o.created_at < end), key=lambda o: o.created_at
+        )
 
 
 @dataclass

@@ -16,15 +16,17 @@ import logging
 import threading
 import uuid
 from dataclasses import replace
+from typing import Any
 
 from keelx.domain.harness import HarnessRequest, HarnessResult
-from keelx.domain.ports import Clock, Harness, Store
+from keelx.domain.ports import Broker, Clock, Harness, SecretStore, Store
+from keelx.domain.trader import AlpacaCredentials
 from keelx.domain.wake import Session, WakeBatch
 
 from .trader_config import load_trader_config
 from .traders import TraderService
 from .transcripts import TranscriptFiles
-from .wake_input import build_wake_input
+from .wake_input import Brokerage, BrokerageUnavailable, build_wake_input
 
 logger = logging.getLogger("keelx.sessions")
 
@@ -32,11 +34,30 @@ Wake = tuple[Session, WakeBatch]
 
 # The name a session knows keelx's own MCP server by: its Alarm tools.
 KEELX_MCP_SERVER = "keelx"
+# The name a session knows the Alpaca MCP server by: trading and market data.
+ALPACA_MCP_SERVER = "alpaca"
+# Pinned, so its tools only change when keelx moves to a newer version.
+ALPACA_MCP_PACKAGE = "alpaca-mcp-server==2.4.1"
 
 
 def alarm_mcp_path(trader_id: str) -> str:
     """Where keelx serves a Trader's own Alarm MCP endpoint."""
     return f"/traders/{trader_id}/mcp"
+
+
+def alpaca_mcp_server(credentials: AlpacaCredentials) -> dict[str, Any]:
+    """The Alpaca MCP server on a paper account, with its full toolset, run by
+    `uvx` as the session's child process with one Trader's keys."""
+    return {
+        "type": "stdio",
+        "command": "uvx",
+        "args": [ALPACA_MCP_PACKAGE],
+        "env": {
+            "ALPACA_API_KEY": credentials.api_key,
+            "ALPACA_SECRET_KEY": credentials.secret_key,
+            "ALPACA_PAPER_TRADE": "true",
+        },
+    }
 
 
 class SessionRunner:
@@ -46,6 +67,8 @@ class SessionRunner:
         store: Store,
         harness: Harness,
         clock: Clock,
+        broker: Broker,
+        secrets: SecretStore,
         traders: TraderService,
         transcripts: TranscriptFiles,
         server_url: str,
@@ -53,6 +76,8 @@ class SessionRunner:
         self._store = store
         self._harness = harness
         self._clock = clock
+        self._broker = broker
+        self._secrets = secrets
         self._traders = traders
         self._transcripts = transcripts
         self._server_url = server_url.rstrip("/")
@@ -174,20 +199,52 @@ class SessionRunner:
 
     def _request(self, session: Session, batch: WakeBatch) -> HarnessRequest:
         folder = self._traders.folder_of(session.trader_id)
+        credentials = self._secrets.load_alpaca(session.trader_id)
         return HarnessRequest(
             session_id=session.id,
             trader_id=session.trader_id,
             working_dir=folder,
-            input_message=build_wake_input(folder, batch, session.started_at),
+            input_message=build_wake_input(
+                folder,
+                batch,
+                session.started_at,
+                brokerage=self._brokerage(session, credentials),
+                active_alarms=self._store.alarms.list_active(session.trader_id),
+            ),
             timeout=load_trader_config(folder).session_timeout,
-            # Only its own Trader's endpoint: a session never sees another's Alarms.
-            mcp_servers={
-                KEELX_MCP_SERVER: {
-                    "type": "http",
-                    "url": self._server_url + alarm_mcp_path(session.trader_id),
-                }
-            },
+            mcp_servers=self._mcp_servers(session, credentials),
         )
+
+    def _mcp_servers(
+        self, session: Session, credentials: AlpacaCredentials | None
+    ) -> dict[str, dict[str, Any]]:
+        # Only its own Trader's endpoint and keys: a session never sees another
+        # Trader's Alarms or account.
+        servers: dict[str, dict[str, Any]] = {
+            KEELX_MCP_SERVER: {
+                "type": "http",
+                "url": self._server_url + alarm_mcp_path(session.trader_id),
+            }
+        }
+        if credentials is not None:
+            servers[ALPACA_MCP_SERVER] = alpaca_mcp_server(credentials)
+        return servers
+
+    def _brokerage(
+        self, session: Session, credentials: AlpacaCredentials | None
+    ) -> Brokerage | BrokerageUnavailable:
+        if credentials is None:
+            return BrokerageUnavailable("no Alpaca keys are stored for you")
+        try:
+            return Brokerage(
+                self._broker.account(credentials), self._broker.positions(credentials)
+            )
+        except Exception as exc:  # A Broker outage must not stop the Wake.
+            logger.warning(
+                "Could not read the account of Trader %s for session %s",
+                session.trader_id, session.id, exc_info=True,
+            )
+            return BrokerageUnavailable(f"the broker could not be reached ({type(exc).__name__})")
 
     def _save_transcripts(self, session: Session, result: HarnessResult) -> None:
         try:
