@@ -18,6 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, SecretStr
 
+from keelx.adapters.outbound.claude_code_harness import ClaudeCodeHarness
 from keelx.adapters.outbound.system_clock import SystemClock
 from keelx.config.settings import Settings
 from keelx.config.workers import ensure_single_worker
@@ -29,12 +30,13 @@ from keelx.domain.trader import (
     TraderAlreadyExists,
     TraderNotFound,
 )
+from keelx.domain.wake import NudgeMessageEmpty, Session, SessionNotFound
 
 logger = logging.getLogger("keelx")
 
 
 def build_production_core() -> Core:
-    return build_core(Settings.from_env(), clock=SystemClock())
+    return build_core(Settings.from_env(), clock=SystemClock(), harness=ClaudeCodeHarness())
 
 
 def get_core(request: Request) -> Core:
@@ -64,10 +66,48 @@ class TraderView(BaseModel):
         return cls(id=trader.id, created_at=trader.created_at, folder=folder)
 
 
+class NudgeRequest(BaseModel):
+    message: str
+
+
+class NudgeAccepted(BaseModel):
+    id: str
+
+
+class SessionView(BaseModel):
+    id: str
+    trader_id: str
+    kind: str
+    status: str
+    outcome: str | None
+    final_reply: str | None
+    error: str | None
+    started_at: datetime
+    ended_at: datetime | None
+    nudge_ids: list[str]
+
+    @classmethod
+    def of(cls, session: Session) -> SessionView:
+        return cls(
+            id=session.id,
+            trader_id=session.trader_id,
+            kind=session.kind,
+            status=session.status,
+            outcome=session.outcome,
+            final_reply=session.final_reply,
+            error=session.error,
+            started_at=session.started_at,
+            ended_at=session.ended_at,
+            nudge_ids=list(session.nudge_ids),
+        )
+
+
 _ERROR_STATUS: dict[type[Exception], int] = {
     InvalidTraderId: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    NudgeMessageEmpty: status.HTTP_422_UNPROCESSABLE_CONTENT,
     TraderAlreadyExists: status.HTTP_409_CONFLICT,
     TraderNotFound: status.HTTP_404_NOT_FOUND,
+    SessionNotFound: status.HTTP_404_NOT_FOUND,
 }
 
 
@@ -77,8 +117,12 @@ def create_app(core_factory: Callable[[], Core] = build_production_core) -> Fast
         ensure_single_worker()
         core = core_factory()
         app.state.core = core
+        core.runner.start()
         logger.info("keelx started with data folder %s", core.settings.data_dir)
-        yield
+        try:
+            yield
+        finally:
+            core.runner.stop()
 
     app = FastAPI(title="keelx", lifespan=lifespan)
 
@@ -111,6 +155,18 @@ def create_app(core_factory: Callable[[], Core] = build_production_core) -> Fast
     @app.get("/traders/{trader_id}")
     def get_trader(trader_id: str, core: CoreDep) -> TraderView:
         return TraderView.of(core.traders.get_trader(trader_id), core)
+
+    @app.post("/traders/{trader_id}/nudges", status_code=status.HTTP_202_ACCEPTED)
+    def nudge_trader(trader_id: str, body: NudgeRequest, core: CoreDep) -> NudgeAccepted:
+        return NudgeAccepted(id=core.nudges.nudge(trader_id, body.message).id)
+
+    @app.get("/traders/{trader_id}/sessions")
+    def list_sessions(trader_id: str, core: CoreDep) -> list[SessionView]:
+        return [SessionView.of(s) for s in core.sessions.list_for_trader(trader_id)]
+
+    @app.get("/sessions/{session_id}")
+    def get_session(session_id: str, core: CoreDep) -> SessionView:
+        return SessionView.of(core.sessions.get(session_id))
 
     return app
 
