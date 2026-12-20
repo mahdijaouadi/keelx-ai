@@ -57,7 +57,11 @@ class AlpacaCredentials:
 @dataclass(frozen=True)
 class Trader:
     """A Trader's record. Its folder is derived from the data folder, never stored,
-    so the data folder can be moved as a whole."""
+    so the data folder can be moved as a whole.
+
+    A paused Trader starts no session: its Nudges and Firings are held until
+    it is resumed."""
 
     id: str
     created_at: datetime
+    paused: bool = False

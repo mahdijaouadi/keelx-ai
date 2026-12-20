@@ -73,11 +73,14 @@ class TraderView(BaseModel):
     id: str
     created_at: datetime
     folder: str
+    paused: bool
 
     @classmethod
     def of(cls, trader: Trader, core: Core) -> TraderView:
         folder = str(core.traders.folder_of(trader.id))
-        return cls(id=trader.id, created_at=trader.created_at, folder=folder)
+        return cls(
+            id=trader.id, created_at=trader.created_at, folder=folder, paused=trader.paused
+        )
 
 
 class NudgeRequest(BaseModel):
@@ -224,6 +227,16 @@ def create_app(core_factory: Callable[[], Core] = build_production_core) -> Fast
     @app.get("/traders/{trader_id}")
     def get_trader(trader_id: str, core: CoreDep) -> TraderView:
         return TraderView.of(core.traders.get_trader(trader_id), core)
+
+    @app.post("/traders/{trader_id}/pause")
+    def pause_trader(trader_id: str, core: CoreDep) -> TraderView:
+        """Start no more sessions; Nudges and Firings are held until resumed."""
+        return TraderView.of(core.pauses.pause(trader_id), core)
+
+    @app.post("/traders/{trader_id}/resume")
+    def resume_trader(trader_id: str, core: CoreDep) -> TraderView:
+        """Wake again: everything held is delivered in one Wake."""
+        return TraderView.of(core.pauses.resume(trader_id), core)
 
     @app.post("/traders/{trader_id}/nudges", status_code=status.HTTP_202_ACCEPTED)
     def nudge_trader(trader_id: str, body: NudgeRequest, core: CoreDep) -> NudgeAccepted:

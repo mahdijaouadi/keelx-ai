@@ -15,6 +15,7 @@ from keelx.config.settings import Settings
 from keelx.domain.alarm import Firing
 from keelx.domain.ports import Broker, Clock, Harness, MarketData, SecretStore, Store
 from keelx.services.alarms import AlarmService
+from keelx.services.pauses import PauseService
 from keelx.services.scheduler import Scheduler
 from keelx.services.session_runner import SessionRunner
 from keelx.services.traders import TraderService
@@ -33,6 +34,7 @@ class Core:
     traders: TraderService
     nudges: NudgeService
     sessions: SessionService
+    pauses: PauseService
     alarms: AlarmService
     scheduler: Scheduler
     watcher: Watcher
@@ -83,6 +85,7 @@ def build_core(
         traders=traders,
         transcripts=transcripts,
         server_url=settings.server_url,
+        max_concurrent_sessions=settings.max_concurrent_sessions,
     )
     scheduler = Scheduler(store=store, clock=clock, runner=runner)
     return Core(
@@ -92,6 +95,7 @@ def build_core(
         traders=traders,
         nudges=NudgeService(store=store, clock=clock, traders=traders, runner=runner),
         sessions=SessionService(store=store, traders=traders),
+        pauses=PauseService(store=store, traders=traders, runner=runner),
         alarms=AlarmService(
             store=store, clock=clock, traders=traders, on_change=scheduler.notify
         ),

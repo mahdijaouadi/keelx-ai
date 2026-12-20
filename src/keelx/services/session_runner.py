@@ -1,8 +1,10 @@
 """The session runner: turns each Trader's pending Nudges and Firings into Wake sessions.
 
-A Trader runs one session at a time. Nudges and Firings that arrive while it
-is in a session stay pending and are delivered together in its next Wake, once
-the session ends. A session that crashes or times out drops its batch: the failure
+A Trader runs one session at a time, and at most `max_concurrent_sessions`
+run at once across all Traders: a Trader beyond the limit waits for a free
+slot. A paused Trader starts no session; what arrives for it is held. Nudges
+and Firings that arrive while a Trader is in a session stay pending and are
+delivered together in its next Wake, once the session ends. A session that crashes or times out drops its batch: the failure
 is recorded on the Session and logged, and nothing is retried.
 
 In the server, `start()` runs a dispatch loop on a background thread and each
@@ -72,6 +74,7 @@ class SessionRunner:
         traders: TraderService,
         transcripts: TranscriptFiles,
         server_url: str,
+        max_concurrent_sessions: int,
     ) -> None:
         self._store = store
         self._harness = harness
@@ -81,6 +84,11 @@ class SessionRunner:
         self._traders = traders
         self._transcripts = transcripts
         self._server_url = server_url.rstrip("/")
+        self._max_concurrent_sessions = max_concurrent_sessions
+        # Slots taken by sessions this runner started, guarded by the claim lock.
+        # Counted here rather than from stored sessions, so a session whose end
+        # could not be recorded still frees its slot.
+        self._slots_taken = 0
         self._claim_lock = threading.Lock()
         self._work = threading.Event()
         self._stopping = threading.Event()
@@ -141,11 +149,14 @@ class SessionRunner:
                 ).start()
 
     def _claim_wakes(self) -> list[Wake]:
-        """Start a Wake session for every Trader with pending Nudges or Firings
-        and no running session, each taking all of its Trader's pending items."""
+        """Start a Wake session for each unpaused Trader with pending Nudges or
+        Firings and no running session, while slots are free, the Trader
+        waiting longest first. Each takes all of its Trader's pending items."""
         wakes: list[Wake] = []
         with self._claim_lock:
             for trader_id in self._store.sessions.traders_with_pending():
+                if self._slots_taken >= self._max_concurrent_sessions:
+                    break
                 if self._store.sessions.running_for(trader_id) is not None:
                     continue
                 session = Session(
@@ -156,6 +167,9 @@ class SessionRunner:
                     started_at=self._clock.now(),
                 )
                 batch = self._store.sessions.start_wake(session)
+                if batch is None:  # Paused since it was listed.
+                    continue
+                self._slots_taken += 1
                 session = replace(
                     session,
                     nudge_ids=tuple(n.id for n in batch.nudges),
@@ -165,6 +179,14 @@ class SessionRunner:
         return wakes
 
     def _run(self, wake: Wake) -> None:
+        try:
+            self._run_session(wake)
+        finally:
+            with self._claim_lock:
+                self._slots_taken -= 1
+            self.notify()
+
+    def _run_session(self, wake: Wake) -> None:
         session, batch = wake
         try:
             result = self._harness.run(self._request(session, batch))
@@ -187,8 +209,6 @@ class SessionRunner:
             # blocked, until the next start recovers it.
             logger.exception("Could not record the end of session %s", session.id)
             raise
-        finally:
-            self.notify()
         if finished.outcome != "succeeded":
             logger.warning(
                 "Session %s of Trader %s %s; its batch of %d Nudge(s) and %d Firing(s) "

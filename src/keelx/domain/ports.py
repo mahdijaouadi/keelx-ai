@@ -28,6 +28,8 @@ class TraderRepository(Protocol):
 
     def list(self) -> list[Trader]: ...
 
+    def set_paused(self, trader_id: str, paused: bool) -> None: ...
+
 
 class NudgeRepository(Protocol):
     def add(self, nudge: Nudge) -> None: ...
@@ -74,12 +76,14 @@ class AlarmRepository(Protocol):
 
 class SessionRepository(Protocol):
     def traders_with_pending(self) -> list[str]:
-        """IDs of the Traders that have Nudges or Firings no session has taken yet."""
+        """IDs of the Traders that are not paused and have Nudges or Firings no
+        session has taken yet, the one waiting longest first."""
         ...
 
-    def start_wake(self, session: Session) -> WakeBatch:
+    def start_wake(self, session: Session) -> WakeBatch | None:
         """Store a new running Wake session and, in the same transaction, take
-        every pending Nudge and Firing of its Trader as its batch."""
+        every pending Nudge and Firing of its Trader as its batch. None, storing
+        nothing, if the Trader is paused."""
         ...
 
     def finish(self, session: Session) -> None:

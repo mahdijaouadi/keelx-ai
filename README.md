@@ -68,6 +68,15 @@ curl -X DELETE localhost:8000/traders/swing/alarms/<alarm id>  # 204; 404 if not
 
 Sessions also list the `firing_ids` they delivered.
 
+### Pausing a Trader
+
+```sh
+curl -X POST localhost:8000/traders/swing/pause   # no new session starts; Nudges and Firings are held
+curl -X POST localhost:8000/traders/swing/resume  # everything held is delivered in one Wake
+```
+
+A session already running when a Trader is paused is left to finish. The pause survives a restart, and `GET /traders/{id}` shows `paused`. Across all Traders at most `KEELX_MAX_CONCURRENT_SESSIONS` sessions run at once; a Trader beyond the limit waits for a free slot, the one waiting longest first.
+
 ## Tests
 
 ```sh
