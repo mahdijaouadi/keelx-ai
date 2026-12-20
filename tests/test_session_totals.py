@@ -226,3 +226,30 @@ def test_sessions_stored_before_totals_existed_have_none(world: World) -> None:
     core.runner.run_until_idle()
     new = core.sessions.list_for_trader("swing")[-1]
     assert new.totals is not None and new.totals.input_tokens == 100
+
+
+def test_a_session_still_finishes_when_its_traders_keys_cannot_be_read(world: World) -> None:
+    make_trader(world)
+    (world.settings.secrets_dir / "swing" / "alpaca.json").write_text("not json", encoding="utf-8")
+    world.core.nudges.nudge("swing", "Trade?")
+
+    world.core.runner.run_until_idle()
+
+    [session] = world.core.sessions.list_for_trader("swing")
+    assert session.status == "finished"
+    assert session.totals is not None and session.totals.trades is None
+
+
+def test_a_dream_that_could_not_be_prepared_still_has_totals(world: World) -> None:
+    make_trader(world)
+    # Its wiki cannot be copied aside: a file stands where the copy goes.
+    world.settings.backups_dir.mkdir(parents=True, exist_ok=True)
+    (world.settings.backups_dir / "swing").write_text("in the way", encoding="utf-8")
+    dream = world.core.dreams.request("swing")
+
+    world.core.runner.run_until_idle()
+
+    session = world.core.sessions.get(dream.id)
+    assert session.outcome == "failed"
+    assert world.harness.requests == []
+    assert session.totals == SessionTotals(trades=0)

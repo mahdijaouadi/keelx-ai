@@ -73,8 +73,9 @@ class Session:
 
     A Dream is queued first, and `started_at` holds when it was queued until it
     starts. `outcome`, `final_reply`, `error`, `ended_at` and `totals` are set
-    when it finishes; a session cut off by a server stop has no totals. A failed or timed-out Wake's batch is dropped, not retried; a
-    failed or timed-out Dream's wiki is restored, and the next Dream redoes it.
+    when it finishes; a session cut off by a server stop has no totals. A
+    failed or timed-out Wake's batch is dropped, not retried; a failed or
+    timed-out Dream's wiki is restored, and the next Dream redoes it.
     """
 
     id: str

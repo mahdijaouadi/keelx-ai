@@ -245,7 +245,10 @@ class SessionRunner:
             prepared = self._dreams.prepare(session)
         except Exception as exc:
             logger.exception("Could not prepare Dream %s of Trader %s", session.id, session.trader_id)
-            failed = self._ended(replace(session, outcome="failed", error=_error(exc)))
+            failed = self._with_totals(
+                self._ended(replace(session, outcome="failed", error=_error(exc))),
+                Transcript(input=""),
+            )
             with self._recording_end(session):
                 self._store.dreams.finish(failed, salient_offset=None)
             return failed
@@ -291,6 +294,9 @@ class SessionRunner:
                     error=result.error,
                 )
             )
+        return self._with_totals(finished, transcript)
+
+    def _with_totals(self, finished: Session, transcript: Transcript) -> Session:
         return replace(
             finished, totals=SessionTotals.of(transcript, trades=self._trades(finished))
         )
@@ -299,10 +305,10 @@ class SessionRunner:
         """How many orders were created in the Trader's account while the
         session ran; None if the Broker cannot tell."""
         assert session.ended_at is not None, "a finished session has its end"
-        credentials = self._secrets.load_alpaca(session.trader_id)
-        if credentials is None:
-            return None
         try:
+            credentials = self._secrets.load_alpaca(session.trader_id)
+            if credentials is None:
+                return None
             return len(self._broker.orders(credentials, session.started_at, session.ended_at))
         except Exception:  # A Broker outage must not lose the session's outcome.
             logger.warning(

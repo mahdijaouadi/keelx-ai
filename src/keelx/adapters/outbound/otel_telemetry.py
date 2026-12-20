@@ -152,13 +152,14 @@ class OtelTelemetry:
                 wake.end(end_time=end_time)
 
     def _record(self, span: trace.Span, session: Session) -> None:
+        outcome = session.outcome or "unknown"
         tags: dict[str, AttributeValue] = {
             "trader_id": session.trader_id,
             "session_id": session.id,
             "kind": session.kind,
-            "outcome": session.outcome or "unknown",
+            "outcome": outcome,
         }
-        span.set_attribute("outcome", session.outcome or "unknown")
+        span.set_attribute("outcome", outcome)
         if session.outcome != "succeeded":
             span.set_status(Status(StatusCode.ERROR, session.error or session.outcome))
         totals, duration = session.totals, session.duration
@@ -195,7 +196,10 @@ class OtelTelemetry:
 # Each session's data points are exported once, in the interval it finished,
 # and then forgotten: cumulative export would resend every session's series
 # for as long as keelx runs.
-_DELTA: dict[type, AggregationTemporality] = {Histogram: AggregationTemporality.DELTA, Counter: AggregationTemporality.DELTA}
+_DELTA: dict[type, AggregationTemporality] = {
+    Histogram: AggregationTemporality.DELTA,
+    Counter: AggregationTemporality.DELTA,
+}
 
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
