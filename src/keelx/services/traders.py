@@ -14,6 +14,7 @@ from keelx.domain.trader import (
     validate_trader_id,
 )
 
+from .salient import salient_size
 from .trader_folder import build_trader_folder
 
 
@@ -38,6 +39,8 @@ class TraderService:
         build_trader_folder(folder)
         try:
             self._secrets.save_alpaca(trader_id, alpaca)
+            # The template's header is not an entry: Dreams start after it.
+            self._store.dreams.set_salient_offset(trader_id, salient_size(folder))
             self._store.traders.add(trader)
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)

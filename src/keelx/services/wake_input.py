@@ -16,12 +16,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from decimal import Decimal
 from pathlib import Path
 
 from keelx.domain.alarm import Alarm, Firing
 from keelx.domain.broker import Account, Position
 from keelx.domain.wake import Nudge, WakeBatch
+
+from .formatting import money as _money
+from .formatting import number as _number
+from .formatting import read_or_missing as _read
+from .formatting import time_text as _time
 
 
 @dataclass(frozen=True)
@@ -104,15 +108,6 @@ def _condition(alarm: Alarm) -> str:
     return f"due {_time(alarm.fire_at)}"
 
 
-def _money(amount: Decimal, *, signed: bool = False) -> str:
-    sign = "-" if amount < 0 else ("+" if signed and amount > 0 else "")
-    return f"{sign}${abs(amount):,.2f}"
-
-
-def _number(amount: Decimal) -> str:
-    return f"{amount.normalize():f}"
-
-
 def _nudge_reason(nudge: Nudge, now: datetime) -> str:
     return (
         f"- Nudge from your operator, sent {_time(nudge.created_at)} "
@@ -127,14 +122,6 @@ def _firing_reason(firing: Firing, now: datetime) -> str:
         f"({_age(now - firing.fired_at)})"
     )
     return reason + (f", with your note:\n{_indent(firing.note)}" if firing.note else ".")
-
-
-def _read(path: Path) -> str:
-    return path.read_text(encoding="utf-8").strip() if path.is_file() else "(missing)"
-
-
-def _time(moment: datetime) -> str:
-    return moment.strftime("%Y-%m-%d %H:%M %Z").strip()
 
 
 def _age(age: timedelta) -> str:

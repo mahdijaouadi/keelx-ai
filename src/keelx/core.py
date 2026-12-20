@@ -15,6 +15,8 @@ from keelx.config.settings import Settings
 from keelx.domain.alarm import Firing
 from keelx.domain.ports import Broker, Clock, Harness, MarketData, SecretStore, Store
 from keelx.services.alarms import AlarmService
+from keelx.services.dream_session import DreamSessions
+from keelx.services.dreams import DreamService
 from keelx.services.pauses import PauseService
 from keelx.services.scheduler import Scheduler
 from keelx.services.session_runner import SessionRunner
@@ -36,6 +38,7 @@ class Core:
     sessions: SessionService
     pauses: PauseService
     alarms: AlarmService
+    dreams: DreamService
     scheduler: Scheduler
     watcher: Watcher
     runner: SessionRunner
@@ -68,7 +71,8 @@ def build_core(
     broker: Broker,
     market_data: MarketData,
 ) -> Core:
-    for folder in (settings.data_dir, settings.traders_dir, settings.secrets_dir, settings.logs_dir):
+    for folder in (settings.data_dir, settings.traders_dir, settings.secrets_dir, settings.logs_dir,
+                   settings.backups_dir):
         folder.mkdir(parents=True, exist_ok=True)
     store = SqliteStore.from_url(settings.resolved_database_url)
     secrets = FileSecretStore(settings.secrets_dir)
@@ -84,6 +88,14 @@ def build_core(
         secrets=secrets,
         traders=traders,
         transcripts=transcripts,
+        dreams=DreamSessions(
+            store=store,
+            broker=broker,
+            secrets=secrets,
+            traders=traders,
+            transcripts=transcripts,
+            backups_dir=settings.backups_dir,
+        ),
         server_url=settings.server_url,
         max_concurrent_sessions=settings.max_concurrent_sessions,
     )
@@ -99,6 +111,7 @@ def build_core(
         alarms=AlarmService(
             store=store, clock=clock, traders=traders, on_change=scheduler.notify
         ),
+        dreams=DreamService(store=store, clock=clock, traders=traders, runner=runner),
         scheduler=scheduler,
         watcher=Watcher(
             store=store,

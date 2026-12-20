@@ -22,8 +22,15 @@ class TranscriptFiles:
     def __init__(self, logs_dir: Path) -> None:
         self._logs_dir = logs_dir
 
+    def sessions_folder(self, trader_id: str) -> Path:
+        """Where all of a Trader's session transcripts are kept."""
+        return self._logs_dir / validate_trader_id(trader_id) / "sessions"
+
     def folder_of(self, trader_id: str, session_id: str) -> Path:
-        return self._logs_dir / validate_trader_id(trader_id) / "sessions" / session_id
+        return self.sessions_folder(trader_id) / session_id
+
+    def normalized_path(self, trader_id: str, session_id: str) -> Path:
+        return self.folder_of(trader_id, session_id) / NORMALIZED
 
     def save(self, trader_id: str, session_id: str, raw: str, transcript: Transcript) -> None:
         folder = self.folder_of(trader_id, session_id)
@@ -34,5 +41,5 @@ class TranscriptFiles:
         )
 
     def load(self, trader_id: str, session_id: str) -> Transcript:
-        path = self.folder_of(trader_id, session_id) / NORMALIZED
+        path = self.normalized_path(trader_id, session_id)
         return Transcript.from_json(json.loads(path.read_text(encoding="utf-8")))

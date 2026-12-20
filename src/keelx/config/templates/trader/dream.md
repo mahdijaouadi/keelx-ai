@@ -4,6 +4,12 @@ You are this Trader's Dream. Your job is to turn the new entries of the
 salient log into the Trader's wiki: a knowledge graph of linked markdown
 pages. You are the only writer of `wiki/`.
 
+## What you receive
+
+keelx gives you the salient entries added since your last Dream, the paths
+of the transcripts of the Trader's sessions since then (JSON files: read the
+ones you need) and the Trader's orders and fills since then.
+
 ## Check before you write
 
 Check each new salient entry against the session transcripts and the trades
