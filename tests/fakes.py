@@ -6,6 +6,7 @@ temp file.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -163,7 +164,11 @@ class FakeHarness:
     requests: list[HarnessRequest] = field(default_factory=list)
     scripted: list[ScriptedSession] = field(default_factory=list)
     most_running_at_once: dict[str, int] = field(default_factory=dict)
+    # Across every Trader.
+    most_running_in_total: int = 0
+    running_in_total: int = 0
     _running_by_trader: dict[str, int] = field(default_factory=dict)
+    _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def script(
         self,
@@ -181,20 +186,25 @@ class FakeHarness:
         self.scripted.append(ScriptedSession(reply, outcome, error, raises, during, events))
 
     def run(self, request: HarnessRequest) -> HarnessResult:
-        self.requests.append(request)
-        script = self.scripted.pop(0) if self.scripted else ScriptedSession()
         trader = request.trader_id
-        self._running_by_trader[trader] = self._running_by_trader.get(trader, 0) + 1
-        self.most_running_at_once[trader] = max(
-            self.most_running_at_once.get(trader, 0), self._running_by_trader[trader]
-        )
+        with self._lock:  # The threaded runner runs sessions in parallel.
+            self.requests.append(request)
+            script = self.scripted.pop(0) if self.scripted else ScriptedSession()
+            self._running_by_trader[trader] = self._running_by_trader.get(trader, 0) + 1
+            self.most_running_at_once[trader] = max(
+                self.most_running_at_once.get(trader, 0), self._running_by_trader[trader]
+            )
+            self.running_in_total += 1
+            self.most_running_in_total = max(self.most_running_in_total, self.running_in_total)
         try:
             if script.during is not None:
                 script.during(request)
             if script.raises is not None:
                 raise script.raises
         finally:
-            self._running_by_trader[trader] -= 1
+            with self._lock:
+                self._running_by_trader[trader] -= 1
+                self.running_in_total -= 1
         events = script.events
         if events is None:
             events = (Message("assistant", script.reply),) if script.reply else ()

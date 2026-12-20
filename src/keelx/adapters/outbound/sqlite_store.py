@@ -19,7 +19,8 @@ Connect = Callable[[], AbstractContextManager[sqlite3.Connection]]
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS traders (
     trader_id TEXT PRIMARY KEY,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    paused INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT PRIMARY KEY,
@@ -74,6 +75,9 @@ CREATE INDEX IF NOT EXISTS firings_by_session ON firings (session_id, trader_id)
 
 def _migrate(db: sqlite3.Connection) -> None:
     """Bring a database made by an older keelx up to the current schema."""
+    trader_columns = {row[1] for row in db.execute("PRAGMA table_info(traders)")}
+    if trader_columns and "paused" not in trader_columns:
+        db.execute("ALTER TABLE traders ADD COLUMN paused INTEGER NOT NULL DEFAULT 0")
     columns = {row[1] for row in db.execute("PRAGMA table_info(alarms)")}
     if columns and "checkpoint" not in columns:
         # Before price Alarms, fire_at was NOT NULL: rebuild the table without
@@ -142,21 +146,30 @@ class SqliteTraderRepository:
     def get(self, trader_id: str) -> Trader | None:
         with self._connect() as db:
             row = db.execute(
-                "SELECT trader_id, created_at FROM traders WHERE trader_id = ?", (trader_id,)
+                "SELECT trader_id, created_at, paused FROM traders WHERE trader_id = ?",
+                (trader_id,),
             ).fetchone()
         return _to_trader(row) if row else None
 
     def list(self) -> list[Trader]:
         with self._connect() as db:
             rows = db.execute(
-                "SELECT trader_id, created_at FROM traders ORDER BY trader_id"
+                "SELECT trader_id, created_at, paused FROM traders ORDER BY trader_id"
             ).fetchall()
         return [_to_trader(row) for row in rows]
 
+    def set_paused(self, trader_id: str, paused: bool) -> None:
+        with self._connect() as db:
+            db.execute(
+                "UPDATE traders SET paused = ? WHERE trader_id = ?", (int(paused), trader_id)
+            )
 
-def _to_trader(row: tuple[str, str]) -> Trader:
-    trader_id, created_at = row
-    return Trader(id=trader_id, created_at=datetime.fromisoformat(created_at))
+
+def _to_trader(row: tuple[str, str, int]) -> Trader:
+    trader_id, created_at, paused = row
+    return Trader(
+        id=trader_id, created_at=datetime.fromisoformat(created_at), paused=bool(paused)
+    )
 
 
 class SqliteNudgeRepository:
@@ -290,11 +303,18 @@ class SqliteSessionRepository:
     def traders_with_pending(self) -> list[str]:
         with self._connect() as db:
             rows = db.execute(
-                "SELECT trader_id FROM nudges WHERE session_id IS NULL "
-                "UNION SELECT trader_id FROM firings WHERE session_id IS NULL "
-                "ORDER BY trader_id"
+                "SELECT p.trader_id, p.at FROM ("
+                "SELECT trader_id, created_at AS at FROM nudges WHERE session_id IS NULL "
+                "UNION ALL SELECT trader_id, fired_at FROM firings WHERE session_id IS NULL"
+                ") p JOIN traders t ON t.trader_id = p.trader_id WHERE t.paused = 0"
             ).fetchall()
-        return [trader_id for (trader_id,) in rows]
+        # Nudge times are not stored normalized, so compare them as datetimes.
+        oldest: dict[str, datetime] = {}
+        for trader_id, at in rows:
+            moment = datetime.fromisoformat(at)
+            if trader_id not in oldest or moment < oldest[trader_id]:
+                oldest[trader_id] = moment
+        return sorted(oldest, key=lambda trader_id: (oldest[trader_id], trader_id))
 
     def start_wake(self, session: Session) -> WakeBatch:
         with self._connect() as db:
@@ -362,6 +382,13 @@ class SqliteSessionRepository:
     def running_for(self, trader_id: str) -> Session | None:
         found = self._select("WHERE trader_id = ? AND status = 'running'", (trader_id,))
         return found[0] if found else None
+
+    def count_running(self) -> int:
+        with self._connect() as db:
+            (count,) = db.execute(
+                "SELECT COUNT(*) FROM sessions WHERE status = 'running'"
+            ).fetchone()
+        return int(count)
 
     def fail_all_running(self, error: str, ended_at: datetime) -> list[Session]:
         with self._connect() as db:
