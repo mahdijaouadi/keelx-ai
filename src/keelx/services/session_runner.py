@@ -27,9 +27,10 @@ from dataclasses import replace
 from typing import Any
 
 from keelx.domain.harness import HarnessRequest, HarnessResult
-from keelx.domain.ports import Broker, Clock, Harness, SecretStore, Store
+from keelx.domain.ports import Broker, Clock, Harness, SecretStore, Store, Telemetry
 from keelx.domain.trader import AlpacaCredentials
-from keelx.domain.wake import Session, WakeBatch
+from keelx.domain.transcript import Transcript
+from keelx.domain.wake import Session, SessionTotals, WakeBatch
 
 from .dream_session import DreamSessions
 from .trader_config import load_trader_config
@@ -82,6 +83,7 @@ class SessionRunner:
         traders: TraderService,
         transcripts: TranscriptFiles,
         dreams: DreamSessions,
+        telemetry: Telemetry,
         server_url: str,
         max_concurrent_sessions: int,
     ) -> None:
@@ -93,6 +95,7 @@ class SessionRunner:
         self._traders = traders
         self._transcripts = transcripts
         self._dreams = dreams
+        self._telemetry = telemetry
         self._server_url = server_url.rstrip("/")
         self._max_concurrent_sessions = max_concurrent_sessions
         # Slots taken by sessions this runner started, guarded by the claim lock.
@@ -212,17 +215,19 @@ class SessionRunner:
     def _run(self, claimed: Claimed) -> None:
         session, batch = claimed
         try:
-            if session.kind == "dream":
-                self._run_dream(session)
-            else:
-                assert batch is not None, "a Wake has its batch"
-                self._run_wake(session, batch)
+            with self._telemetry.session(session, batch) as observe:
+                if session.kind == "dream":
+                    finished = self._run_dream(session)
+                else:
+                    assert batch is not None, "a Wake has its batch"
+                    finished = self._run_wake(session, batch)
+                observe(finished)
         finally:
             with self._claim_lock:
                 self._slots_taken -= 1
             self.notify()
 
-    def _run_wake(self, session: Session, batch: WakeBatch) -> None:
+    def _run_wake(self, session: Session, batch: WakeBatch) -> Session:
         finished = self._run_harness(session, lambda: self._request(session, batch))
         with self._recording_end(session):
             self._store.sessions.finish(finished)
@@ -233,8 +238,9 @@ class SessionRunner:
                 session.id, session.trader_id, finished.outcome,
                 len(batch.nudges), len(batch.firings), finished.error,
             )
+        return finished
 
-    def _run_dream(self, session: Session) -> None:
+    def _run_dream(self, session: Session) -> Session:
         try:
             prepared = self._dreams.prepare(session)
         except Exception as exc:
@@ -242,7 +248,7 @@ class SessionRunner:
             failed = self._ended(replace(session, outcome="failed", error=_error(exc)))
             with self._recording_end(session):
                 self._store.dreams.finish(failed, salient_offset=None)
-            return
+            return failed
         folder = self._traders.folder_of(session.trader_id)
         transcripts = self._transcripts.sessions_folder(session.trader_id)
         finished = self._run_harness(
@@ -264,23 +270,46 @@ class SessionRunner:
                 "Dream %s of Trader %s %s; its wiki is restored: %s",
                 session.id, session.trader_id, finished.outcome, finished.error,
             )
+        return finished
 
     def _run_harness(self, session: Session, request: Callable[[], HarnessRequest]) -> Session:
-        """Run the session and return it finished, whatever happens."""
+        """Run the session and return it finished, with its totals, whatever happens."""
         try:
             result = self._harness.run(request())
         except Exception as exc:  # A broken adapter must not leave the Trader stuck.
             logger.exception("Session %s of Trader %s crashed", session.id, session.trader_id)
-            return self._ended(replace(session, outcome="failed", error=_error(exc)))
-        self._save_transcripts(session, result)
-        return self._ended(
-            replace(
-                session,
-                outcome=result.outcome,
-                final_reply=result.transcript.final_reply,
-                error=result.error,
+            finished = self._ended(replace(session, outcome="failed", error=_error(exc)))
+            transcript = Transcript(input="")
+        else:
+            self._save_transcripts(session, result)
+            transcript = result.transcript
+            finished = self._ended(
+                replace(
+                    session,
+                    outcome=result.outcome,
+                    final_reply=transcript.final_reply,
+                    error=result.error,
+                )
             )
+        return replace(
+            finished, totals=SessionTotals.of(transcript, trades=self._trades(finished))
         )
+
+    def _trades(self, session: Session) -> int | None:
+        """How many orders were created in the Trader's account while the
+        session ran; None if the Broker cannot tell."""
+        assert session.ended_at is not None, "a finished session has its end"
+        credentials = self._secrets.load_alpaca(session.trader_id)
+        if credentials is None:
+            return None
+        try:
+            return len(self._broker.orders(credentials, session.started_at, session.ended_at))
+        except Exception:  # A Broker outage must not lose the session's outcome.
+            logger.warning(
+                "Could not count the trades of session %s of Trader %s",
+                session.id, session.trader_id, exc_info=True,
+            )
+            return None
 
     def _ended(self, session: Session) -> Session:
         return replace(session, status="finished", ended_at=self._clock.now())

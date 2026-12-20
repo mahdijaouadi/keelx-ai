@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from datetime import date, datetime
 from typing import Protocol
 
@@ -211,4 +213,21 @@ class MarketData(Protocol):
 
     def calendar(self, credentials: AlpacaCredentials, start: date, end: date) -> list[MarketDay]:
         """The trading days from `start` to `end`, both included, oldest first."""
+        ...
+
+
+class Telemetry(Protocol):
+    """Traces and metrics of sessions, each tagged with its Trader and session IDs."""
+
+    def session(
+        self, session: Session, batch: WakeBatch | None
+    ) -> AbstractContextManager[Callable[[Session], None]]:
+        """Trace a session that just started, until the block ends. A Wake's
+        session, given its `batch`, is traced inside a Wake span that starts
+        when its oldest Nudge or Firing arrived. Call the function it gives
+        with the finished session to record its outcome and totals."""
+        ...
+
+    def shutdown(self) -> None:
+        """Send what is still buffered, then stop."""
         ...

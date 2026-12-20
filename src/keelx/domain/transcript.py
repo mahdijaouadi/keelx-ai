@@ -31,6 +31,9 @@ class ToolCall:
     id: str
     name: str
     arguments: dict[str, Any]
+    # The skill this call used, if it loaded one: each adapter knows how its
+    # harness loads skills.
+    skill: str | None = None
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,31 @@ class Transcript:
     events: tuple[Event, ...] = ()
     final_reply: str | None = None
     usage: Usage = field(default_factory=Usage)
+
+    @property
+    def turns(self) -> int:
+        """Assistant turns: each run of assistant messages and tool calls
+        that no tool result or user message interrupts."""
+        turns = 0
+        in_turn = False
+        for event in self.events:
+            assistant = isinstance(event, ToolCall) or (
+                isinstance(event, Message) and event.role == "assistant"
+            )
+            if assistant and not in_turn:
+                turns += 1
+            in_turn = assistant
+        return turns
+
+    @property
+    def tool_calls(self) -> int:
+        return sum(isinstance(e, ToolCall) for e in self.events)
+
+    @property
+    def skills(self) -> tuple[str, ...]:
+        """The skills used, each once, in the order first used."""
+        used = (e.skill for e in self.events if isinstance(e, ToolCall) and e.skill)
+        return tuple(dict.fromkeys(used))
 
     def to_json(self) -> dict[str, Any]:
         type_of = {cls: name for name, cls in _EVENT_TYPES.items()}

@@ -28,7 +28,7 @@ Settings come from environment variables:
 | --- | --- | --- |
 | `KEELX_DATA_DIR` | `~/.keelx` | Holds `traders/<id>/`, `secrets/`, `logs/`, `backups/` and the database |
 | `KEELX_DATABASE_URL` | `sqlite:///<data dir>/keelx.db` | |
-| `KEELX_TELEMETRY_ENDPOINT` | unset | OpenTelemetry endpoint |
+| `KEELX_TELEMETRY_ENDPOINT` | unset | OTLP/HTTP endpoint for traces and metrics, such as `http://127.0.0.1:4318`; unset sends none |
 | `KEELX_MAX_CONCURRENT_SESSIONS` | `2` | Sessions running at once, across all Traders |
 | `KEELX_BIND_ADDRESS` | `127.0.0.1` | Used by `uv run keelx`; with plain `uvicorn`, pass `--host` too |
 | `KEELX_PORT` | `8000` | Used by `uv run keelx`; with plain `uvicorn`, pass the same `--port` |
@@ -50,7 +50,7 @@ This builds `traders/swing/` from the template (`trader.toml`, `persona.md`, `no
 curl -X POST localhost:8000/traders/swing/nudges -H 'content-type: application/json' \
   -d '{"message": "How is the market looking?"}'      # 202 {"id": "<nudge id>"}
 curl localhost:8000/traders/swing/sessions           # the Trader's sessions, oldest first
-curl localhost:8000/sessions/<session id>            # status, outcome, final_reply, error, nudge_ids
+curl localhost:8000/sessions/<session id>            # status, outcome, final_reply, error, nudge_ids, totals
 ```
 
 A Nudge wakes the Trader in a session of the `claude` command (installed and logged in on the same machine), run headless in the Trader's folder. A Trader runs one session at a time: Nudges sent during a session are delivered together in its next Wake. A session that fails or runs past `session_timeout_minutes` (in `trader.toml`) drops its batch, without retry; the failure is recorded on the session. Each session's transcript is kept twice, under `logs/<trader id>/sessions/<session id>/`: `raw.log` (the harness's own output) and `transcript.json` (the harness-independent keelx transcript).
@@ -89,6 +89,51 @@ curl localhost:8000/sessions/<session id>          # kind "dream": queued, runni
 A Dream is a session of its Trader: it waits while a Wake runs, Wakes wait while it runs, it takes one of the `KEELX_MAX_CONCURRENT_SESSIONS` slots, and a paused Trader holds it. A Trader has at most one Dream queued; queuing again returns that one. Its first message holds `dream.md` (the Trader's own Dream instructions, from the template: the page conventions live there), the salient entries added since the last Dream, the paths of the keelx transcripts of the Wakes since then (the session may read `logs/<id>/sessions/`) and the orders and fills since then, from Alpaca. It gets no MCP server: it neither trades nor sets Alarms.
 
 Before a Dream, keelx copies `wiki/` to `backups/<id>/<session id>/`. If the Dream succeeds, the copy is deleted and the salient offset moves past the entries it read. If it fails, times out, or is cut off by a server stop (restored at the next start), the wiki is put back as it was and the offset stays, so the next Dream redoes the work. A copy that cannot be restored is kept there, and logged.
+
+## Observability
+
+Every finished session's record holds its `totals`, returned by both sessions routes:
+
+| Total | From |
+|---|---|
+| `duration_seconds` | start to end |
+| `input_tokens`, `output_tokens`, `cache_write_tokens`, `cache_read_tokens` | the keelx transcript's usage |
+| `turns` | assistant turns in the keelx transcript |
+| `tool_calls` | tool calls in the keelx transcript |
+| `skills` | skills the session loaded, each once |
+| `trades` | orders created in the Trader's Alpaca account while the session ran; `null` if Alpaca could not be reached |
+
+`totals` is `null` until the session finishes, and for a session cut off by a server stop.
+
+### Telemetry with the otel-lgtm stack
+
+```sh
+docker compose up -d     # Grafana's otel-lgtm stack; GRAFANA_PORT=3001 if 3000 is taken
+KEELX_TELEMETRY_ENDPOINT=http://127.0.0.1:4318 uv run keelx
+```
+
+Grafana is at http://127.0.0.1:3000 (admin/admin). The compose file turns on Prometheus' `otlp-native-delta-ingestion`: keelx and Claude Code send delta metrics, which a stock Prometheus drops.
+
+- **Traces (Tempo).** A Wake is a `keelx.wake` span, from when its oldest Nudge or Firing arrived to the end of its session, around a `keelx.session` span for the run. A Dream is a `keelx.session` span alone. Claude Code's own spans (`claude_code.interaction`, `claude_code.llm_request`, `claude_code.tool`, beta) join the same trace under `keelx.session`. Find a session's trace with TraceQL `{ span.session_id = "<session id>" }`.
+- **Metrics (Prometheus).** keelx records each session's totals once: `keelx_session_duration_seconds`, `keelx_session_{input,output,cache_write,cache_read}_tokens`, `keelx_session_turns`, `keelx_session_tool_calls`, `keelx_session_skills`, `keelx_session_trades` (histograms: one `_sum` sample is one session's value), and `keelx_session_skill_uses_total` per `skill`. Claude Code adds its own `claude_code_*` metrics, such as `claude_code_token_usage_tokens_total` and `claude_code_cost_usage_USD_total`.
+- **Events (Loki).** Claude Code's events: prompts, API requests, tool results.
+
+Everything carries `trader_id` and `session_id` (keelx's session ID, Claude Code's included); keelx's session metrics also carry `kind` (`wake` or `dream`) and `outcome`.
+
+Each sample is one session, so these PromQL queries derive the session metrics over a window (here a week; `[1d]` for a day):
+
+| Metric | PromQL |
+|---|---|
+| Average session duration | `avg(sum_over_time(keelx_session_duration_seconds_sum[7d]))` |
+| Median session duration | `quantile(0.5, sum_over_time(keelx_session_duration_seconds_sum[7d]))` |
+| Average / median tokens per session | the same with `keelx_session_input_tokens_sum` (or `output`, `cache_write`, `cache_read`) |
+| Trades per session | `avg(sum_over_time(keelx_session_trades_sum[7d]))` |
+| Sessions per day per Trader | `sum by (trader_id) (count_over_time(keelx_session_duration_seconds_count[1d]))` |
+| Tool calls / skills per session | `avg(sum_over_time(keelx_session_tool_calls_sum[7d]))`, `avg(sum_over_time(keelx_session_skills_sum[7d]))` |
+| Sessions using each skill | `sum by (skill) (sum_over_time(keelx_session_skill_uses_total[7d]))` |
+| Cost per Trader (Claude Code) | `sum by (trader_id) (sum_over_time(claude_code_cost_usage_USD_total[7d]))` |
+
+Filter by Trader with `{trader_id="swing"}`, or group with `by (trader_id)`. Metrics are sent every 15 seconds, so a session shows up shortly after it ends.
 
 ## Tests
 

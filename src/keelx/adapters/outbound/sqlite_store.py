@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, closing, contextmanager
@@ -13,7 +14,7 @@ from typing import cast
 from keelx.domain.dream import DreamState
 from keelx.domain.trader import Trader, TraderAlreadyExists
 from keelx.domain.alarm import Alarm, Firing, PriceDirection, PriceLevel
-from keelx.domain.wake import Nudge, Session, WakeBatch
+from keelx.domain.wake import Nudge, Session, SessionTotals, WakeBatch
 
 Connect = Callable[[], AbstractContextManager[sqlite3.Connection]]
 
@@ -32,7 +33,17 @@ CREATE TABLE IF NOT EXISTS sessions (
     final_reply TEXT,
     error TEXT,
     started_at TEXT NOT NULL,
-    ended_at TEXT
+    ended_at TEXT,
+    -- Totals, set when the session finishes: input_tokens is NULL until then.
+    -- skills is a JSON list; trades is NULL if the Broker could not tell.
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cache_write_tokens INTEGER,
+    cache_read_tokens INTEGER,
+    turns INTEGER,
+    tool_calls INTEGER,
+    skills TEXT,
+    trades INTEGER
 );
 CREATE INDEX IF NOT EXISTS sessions_by_trader ON sessions (trader_id, started_at);
 -- A Trader never has two sessions running at once.
@@ -84,8 +95,26 @@ CREATE INDEX IF NOT EXISTS firings_by_session ON firings (session_id, trader_id)
 """
 
 
+_TOTALS_COLUMN_TYPES = (
+    ("input_tokens", "INTEGER"),
+    ("output_tokens", "INTEGER"),
+    ("cache_write_tokens", "INTEGER"),
+    ("cache_read_tokens", "INTEGER"),
+    ("turns", "INTEGER"),
+    ("tool_calls", "INTEGER"),
+    ("skills", "TEXT"),
+    ("trades", "INTEGER"),
+)
+_TOTALS_COLUMNS = ", ".join(column for column, _ in _TOTALS_COLUMN_TYPES)
+
+
 def _migrate(db: sqlite3.Connection) -> None:
     """Bring a database made by an older keelx up to the current schema."""
+    session_columns = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
+    if session_columns:
+        for column, kind in _TOTALS_COLUMN_TYPES:
+            if column not in session_columns:
+                db.execute(f"ALTER TABLE sessions ADD COLUMN {column} {kind}")
     trader_columns = {row[1] for row in db.execute("PRAGMA table_info(traders)")}
     if trader_columns and "paused" not in trader_columns:
         db.execute("ALTER TABLE traders ADD COLUMN paused INTEGER NOT NULL DEFAULT 0")
@@ -425,7 +454,9 @@ class SqliteSessionRepository:
     def select(self, where: str, params: tuple[str, ...]) -> list[Session]:
         """Sessions matching a WHERE clause; for this adapter's repositories only."""
         with self._connect() as db:
-            rows = db.execute(f"SELECT {_SESSION_COLUMNS} FROM sessions {where}", params).fetchall()
+            rows = db.execute(
+                f"SELECT {_SESSION_COLUMNS}, {_TOTALS_COLUMNS} FROM sessions {where}", params
+            ).fetchall()
             nudges: dict[str, list[str]] = {}
             firings: dict[str, list[str]] = {}
             for row in rows:
@@ -453,19 +484,48 @@ class SqliteSessionRepository:
                 ended_at=datetime.fromisoformat(ended_at) if ended_at else None,
                 nudge_ids=tuple(nudges[session_id]),
                 firing_ids=tuple(firings[session_id]),
+                totals=_totals_of(totals),
             )
             for (session_id, trader_id, kind, status, outcome, final_reply, error,
-                 started_at, ended_at) in rows
+                 started_at, ended_at, *totals) in rows
         ]
 
 
+def _totals_of(row: list[object]) -> SessionTotals | None:
+    (input_tokens, output_tokens, cache_write_tokens, cache_read_tokens, turns, tool_calls,
+     skills, trades) = row
+    if input_tokens is None:
+        return None
+    return SessionTotals(
+        input_tokens=cast(int, input_tokens),
+        output_tokens=cast(int, output_tokens),
+        cache_write_tokens=cast(int, cache_write_tokens),
+        cache_read_tokens=cast(int, cache_read_tokens),
+        turns=cast(int, turns),
+        tool_calls=cast(int, tool_calls),
+        skills=tuple(json.loads(cast(str, skills))),
+        trades=cast("int | None", trades),
+    )
+
+
+def _totals_row(totals: SessionTotals | None) -> tuple[object, ...]:
+    if totals is None:
+        return (None,) * len(_TOTALS_COLUMN_TYPES)
+    return (
+        totals.input_tokens, totals.output_tokens, totals.cache_write_tokens,
+        totals.cache_read_tokens, totals.turns, totals.tool_calls,
+        json.dumps(list(totals.skills)), totals.trades,
+    )
+
+
 def _finish(db: sqlite3.Connection, session: Session) -> None:
+    totals = ", ".join(f"{column} = ?" for column, _ in _TOTALS_COLUMN_TYPES)
     db.execute(
         "UPDATE sessions SET status = ?, outcome = ?, final_reply = ?, error = ?, "
-        "ended_at = ? WHERE session_id = ?",
+        f"ended_at = ?, {totals} WHERE session_id = ?",
         (
             session.status, session.outcome, session.final_reply, session.error,
-            _iso(session.ended_at), session.id,
+            _iso(session.ended_at), *_totals_row(session.totals), session.id,
         ),
     )
 
