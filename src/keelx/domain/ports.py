@@ -80,9 +80,10 @@ class SessionRepository(Protocol):
         session has taken yet, the one waiting longest first."""
         ...
 
-    def start_wake(self, session: Session) -> WakeBatch:
+    def start_wake(self, session: Session) -> WakeBatch | None:
         """Store a new running Wake session and, in the same transaction, take
-        every pending Nudge and Firing of its Trader as its batch."""
+        every pending Nudge and Firing of its Trader as its batch. None, storing
+        nothing, if the Trader is paused."""
         ...
 
     def finish(self, session: Session) -> None:
@@ -96,10 +97,6 @@ class SessionRepository(Protocol):
         ...
 
     def running_for(self, trader_id: str) -> Session | None: ...
-
-    def count_running(self) -> int:
-        """How many sessions are running, across all Traders."""
-        ...
 
     def fail_all_running(self, error: str, ended_at: datetime) -> list[Session]:
         """Mark every running session failed (left over from a stopped server)."""

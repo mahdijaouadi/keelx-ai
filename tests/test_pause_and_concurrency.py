@@ -6,13 +6,12 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import timedelta
 
-from keelx.domain.trader import AlpacaCredentials
-
 import pytest
 from fastapi.testclient import TestClient
 
 from keelx.adapters.inbound.web.app import create_app
 from keelx.domain.harness import HarnessRequest
+from keelx.domain.trader import AlpacaCredentials
 
 from .conftest import World
 

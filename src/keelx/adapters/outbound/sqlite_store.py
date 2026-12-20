@@ -308,24 +308,30 @@ class SqliteSessionRepository:
                 "UNION ALL SELECT trader_id, fired_at FROM firings WHERE session_id IS NULL"
                 ") p JOIN traders t ON t.trader_id = p.trader_id WHERE t.paused = 0"
             ).fetchall()
-        # Nudge times are not stored normalized, so compare them as datetimes.
+        # Nudge times are not stored normalized, so compare them as UTC datetimes.
         oldest: dict[str, datetime] = {}
         for trader_id, at in rows:
-            moment = datetime.fromisoformat(at)
+            moment = datetime.fromisoformat(at).astimezone(timezone.utc)
             if trader_id not in oldest or moment < oldest[trader_id]:
                 oldest[trader_id] = moment
         return sorted(oldest, key=lambda trader_id: (oldest[trader_id], trader_id))
 
-    def start_wake(self, session: Session) -> WakeBatch:
+    def start_wake(self, session: Session) -> WakeBatch | None:
         with self._connect() as db:
-            db.execute(
-                f"INSERT INTO sessions ({_SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            # Checked in the insert itself, so a pause that commits first wins.
+            inserted = db.execute(
+                f"INSERT INTO sessions ({_SESSION_COLUMNS}) "
+                "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS ("
+                "SELECT 1 FROM traders WHERE trader_id = ? AND paused = 0)",
                 (
                     session.id, session.trader_id, session.kind, session.status,
                     session.outcome, session.final_reply, session.error,
                     session.started_at.isoformat(), _iso(session.ended_at),
+                    session.trader_id,
                 ),
             )
+            if inserted.rowcount == 0:
+                return None
             db.execute(
                 "UPDATE nudges SET session_id = ? WHERE trader_id = ? AND session_id IS NULL",
                 (session.id, session.trader_id),
@@ -382,13 +388,6 @@ class SqliteSessionRepository:
     def running_for(self, trader_id: str) -> Session | None:
         found = self._select("WHERE trader_id = ? AND status = 'running'", (trader_id,))
         return found[0] if found else None
-
-    def count_running(self) -> int:
-        with self._connect() as db:
-            (count,) = db.execute(
-                "SELECT COUNT(*) FROM sessions WHERE status = 'running'"
-            ).fetchone()
-        return int(count)
 
     def fail_all_running(self, error: str, ended_at: datetime) -> list[Session]:
         with self._connect() as db:
