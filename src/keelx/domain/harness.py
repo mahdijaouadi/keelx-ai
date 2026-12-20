@@ -22,6 +22,8 @@ class HarnessRequest:
     # these into its harness's own configuration. They hold the Trader's
     # credentials, so they are left out of the repr.
     mcp_servers: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
+    # Folders outside its working directory the session may read.
+    readable_dirs: tuple[Path, ...] = ()
     # Extra environment variables for the session.
     env: dict[str, str] = field(default_factory=dict, repr=False)
 

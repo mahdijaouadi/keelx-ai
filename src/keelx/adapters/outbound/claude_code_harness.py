@@ -56,6 +56,13 @@ class ClaudeCodeHarness:
                     if request.mcp_servers
                     else []
                 ),
+                # Folders outside the Trader's own it may read, such as the
+                # transcripts a Dream checks. Also ends its list with an option.
+                *(
+                    ["--add-dir", *(str(d) for d in request.readable_dirs)]
+                    if request.readable_dirs
+                    else []
+                ),
                 # The Trader keeps its memory by editing files in its own folder.
                 "--permission-mode", "acceptEdits",
             ]

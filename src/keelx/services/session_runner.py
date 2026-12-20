@@ -1,11 +1,15 @@
-"""The session runner: turns each Trader's pending Nudges and Firings into Wake sessions.
+"""The session runner: turns each Trader's pending Nudges and Firings into Wake
+sessions, and starts its queued Dreams.
 
-A Trader runs one session at a time, and at most `max_concurrent_sessions`
-run at once across all Traders: a Trader beyond the limit waits for a free
-slot. A paused Trader starts no session; what arrives for it is held. Nudges
-and Firings that arrive while a Trader is in a session stay pending and are
-delivered together in its next Wake, once the session ends. A session that crashes or times out drops its batch: the failure
-is recorded on the Session and logged, and nothing is retried.
+A Trader runs one session at a time, Wake or Dream: when it has both a queued
+Dream and pending Nudges or Firings, whichever has waited longest goes first.
+At most `max_concurrent_sessions` run at once across all Traders: a Trader
+beyond the limit waits for a free slot. A paused Trader starts no session; what
+arrives for it is held. Nudges and Firings that arrive while a Trader is in a
+session stay pending and are delivered together in its next Wake, once the
+session ends. A Wake that crashes or times out drops its batch: the failure is
+recorded on the Session and logged, and nothing is retried. A Dream that does
+gets its Trader's wiki restored (see `dream_session`).
 
 In the server, `start()` runs a dispatch loop on a background thread and each
 session on its own thread. Tests call `run_until_idle()` instead, which runs
@@ -17,6 +21,8 @@ from __future__ import annotations
 import logging
 import threading
 import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
 
@@ -25,6 +31,7 @@ from keelx.domain.ports import Broker, Clock, Harness, SecretStore, Store
 from keelx.domain.trader import AlpacaCredentials
 from keelx.domain.wake import Session, WakeBatch
 
+from .dream_session import DreamSessions
 from .trader_config import load_trader_config
 from .traders import TraderService
 from .transcripts import TranscriptFiles
@@ -32,7 +39,8 @@ from .wake_input import Brokerage, BrokerageUnavailable, build_wake_input
 
 logger = logging.getLogger("keelx.sessions")
 
-Wake = tuple[Session, WakeBatch]
+# A started session, with its batch if it is a Wake; a Dream has none.
+Claimed = tuple[Session, WakeBatch | None]
 
 # The name a session knows keelx's own MCP server by: its Alarm tools.
 KEELX_MCP_SERVER = "keelx"
@@ -73,6 +81,7 @@ class SessionRunner:
         secrets: SecretStore,
         traders: TraderService,
         transcripts: TranscriptFiles,
+        dreams: DreamSessions,
         server_url: str,
         max_concurrent_sessions: int,
     ) -> None:
@@ -83,6 +92,7 @@ class SessionRunner:
         self._secrets = secrets
         self._traders = traders
         self._transcripts = transcripts
+        self._dreams = dreams
         self._server_url = server_url.rstrip("/")
         self._max_concurrent_sessions = max_concurrent_sessions
         # Slots taken by sessions this runner started, guarded by the claim lock.
@@ -99,21 +109,23 @@ class SessionRunner:
         self._work.set()
 
     def run_until_idle(self) -> None:
-        """Run every startable Wake on this thread until none is left."""
-        while wakes := self._claim_wakes():
-            for wake in wakes:
-                self._run(wake)
+        """Run every startable session on this thread until none is left."""
+        while claimed := self._claim():
+            for session in claimed:
+                self._run(session)
 
     def recover(self) -> None:
         """Record sessions left running by a server that stopped as failed, so
-        their Traders can wake again. Their batches are dropped."""
+        their Traders can wake again. Wake batches are dropped; a Dream's wiki
+        is restored."""
         for session in self._store.sessions.fail_all_running(
             "The server stopped while this session was running", self._clock.now()
         ):
             logger.warning(
-                "Session %s of Trader %s was cut off by a server stop; its batch is dropped",
-                session.id, session.trader_id,
+                "Session %s of Trader %s was cut off by a server stop", session.id, session.trader_id
             )
+            if session.kind == "dream":
+                self._dreams.restore(session)
 
     def start(self) -> None:
         """Recover from the last stop, then start the background dispatch loop."""
@@ -139,76 +151,81 @@ class SessionRunner:
             if self._stopping.is_set():
                 return
             try:
-                wakes = self._claim_wakes()
+                claimed = self._claim()
             except Exception:
-                logger.exception("Could not start pending Wakes")
+                logger.exception("Could not start pending sessions")
                 continue
-            for wake in wakes:
+            for session in claimed:
                 threading.Thread(
-                    target=self._run, args=(wake,), name=f"keelx-session-{wake[0].id}", daemon=True
+                    target=self._run, args=(session,), name=f"keelx-session-{session[0].id}",
+                    daemon=True,
                 ).start()
 
-    def _claim_wakes(self) -> list[Wake]:
-        """Start a Wake session for each unpaused Trader with pending Nudges or
-        Firings and no running session, while slots are free, the Trader
-        waiting longest first. Each takes all of its Trader's pending items."""
-        wakes: list[Wake] = []
+    def _claim(self) -> list[Claimed]:
+        """Start a session for each unpaused Trader with pending work and no
+        running session, while slots are free, the Trader waiting longest
+        first: its queued Dream, or a Wake that takes all of its pending items."""
+        claimed: list[Claimed] = []
         with self._claim_lock:
             for trader_id in self._store.sessions.traders_with_pending():
                 if self._slots_taken >= self._max_concurrent_sessions:
                     break
                 if self._store.sessions.running_for(trader_id) is not None:
                     continue
-                session = Session(
-                    id=uuid.uuid4().hex,
-                    trader_id=trader_id,
-                    kind="wake",
-                    status="running",
-                    started_at=self._clock.now(),
-                )
-                batch = self._store.sessions.start_wake(session)
-                if batch is None:  # Paused since it was listed.
+                started = self._start_dream(trader_id) or self._start_wake(trader_id)
+                if started is None:  # Paused since it was listed.
                     continue
                 self._slots_taken += 1
-                session = replace(
-                    session,
-                    nudge_ids=tuple(n.id for n in batch.nudges),
-                    firing_ids=tuple(f.id for f in batch.firings),
-                )
-                wakes.append((session, batch))
-        return wakes
+                claimed.append(started)
+        return claimed
 
-    def _run(self, wake: Wake) -> None:
+    def _start_dream(self, trader_id: str) -> Claimed | None:
+        """Start the Trader's queued Dream, unless its pending Nudges or
+        Firings have waited longer."""
+        dream = self._store.dreams.queued(trader_id)
+        if dream is None:
+            return None
+        oldest = self._store.sessions.oldest_pending_at(trader_id)
+        if oldest is not None and oldest < dream.started_at:
+            return None
+        started = self._store.dreams.start(dream.id, self._clock.now())
+        return (started, None) if started is not None else None
+
+    def _start_wake(self, trader_id: str) -> Claimed | None:
+        session = Session(
+            id=uuid.uuid4().hex,
+            trader_id=trader_id,
+            kind="wake",
+            status="running",
+            started_at=self._clock.now(),
+        )
+        batch = self._store.sessions.start_wake(session)
+        if batch is None:
+            return None
+        session = replace(
+            session,
+            nudge_ids=tuple(n.id for n in batch.nudges),
+            firing_ids=tuple(f.id for f in batch.firings),
+        )
+        return session, batch
+
+    def _run(self, claimed: Claimed) -> None:
+        session, batch = claimed
         try:
-            self._run_session(wake)
+            if session.kind == "dream":
+                self._run_dream(session)
+            else:
+                assert batch is not None, "a Wake has its batch"
+                self._run_wake(session, batch)
         finally:
             with self._claim_lock:
                 self._slots_taken -= 1
             self.notify()
 
-    def _run_session(self, wake: Wake) -> None:
-        session, batch = wake
-        try:
-            result = self._harness.run(self._request(session, batch))
-        except Exception as exc:  # A broken adapter must not leave the Trader stuck.
-            logger.exception("Session %s of Trader %s crashed", session.id, session.trader_id)
-            finished = replace(session, outcome="failed", error=f"{type(exc).__name__}: {exc}")
-        else:
-            self._save_transcripts(session, result)
-            finished = replace(
-                session,
-                outcome=result.outcome,
-                final_reply=result.transcript.final_reply,
-                error=result.error,
-            )
-        finished = replace(finished, status="finished", ended_at=self._clock.now())
-        try:
+    def _run_wake(self, session: Session, batch: WakeBatch) -> None:
+        finished = self._run_harness(session, lambda: self._request(session, batch))
+        with self._recording_end(session):
             self._store.sessions.finish(finished)
-        except Exception:
-            # The session stays recorded as running, and its Trader stays
-            # blocked, until the next start recovers it.
-            logger.exception("Could not record the end of session %s", session.id)
-            raise
         if finished.outcome != "succeeded":
             logger.warning(
                 "Session %s of Trader %s %s; its batch of %d Nudge(s) and %d Firing(s) "
@@ -216,6 +233,67 @@ class SessionRunner:
                 session.id, session.trader_id, finished.outcome,
                 len(batch.nudges), len(batch.firings), finished.error,
             )
+
+    def _run_dream(self, session: Session) -> None:
+        try:
+            prepared = self._dreams.prepare(session)
+        except Exception as exc:
+            logger.exception("Could not prepare Dream %s of Trader %s", session.id, session.trader_id)
+            failed = self._ended(replace(session, outcome="failed", error=_error(exc)))
+            with self._recording_end(session):
+                self._store.dreams.finish(failed, salient_offset=None)
+            return
+        folder = self._traders.folder_of(session.trader_id)
+        transcripts = self._transcripts.sessions_folder(session.trader_id)
+        finished = self._run_harness(
+            session,
+            lambda: HarnessRequest(
+                session_id=session.id,
+                trader_id=session.trader_id,
+                working_dir=folder,
+                input_message=prepared.input_message,
+                timeout=load_trader_config(folder).session_timeout,
+                # It reads the transcripts, and neither trades nor sets Alarms.
+                readable_dirs=(transcripts,),
+            ),
+        )
+        with self._recording_end(session):
+            self._dreams.conclude(prepared, finished)
+        if finished.outcome != "succeeded":
+            logger.warning(
+                "Dream %s of Trader %s %s; its wiki is restored: %s",
+                session.id, session.trader_id, finished.outcome, finished.error,
+            )
+
+    def _run_harness(self, session: Session, request: Callable[[], HarnessRequest]) -> Session:
+        """Run the session and return it finished, whatever happens."""
+        try:
+            result = self._harness.run(request())
+        except Exception as exc:  # A broken adapter must not leave the Trader stuck.
+            logger.exception("Session %s of Trader %s crashed", session.id, session.trader_id)
+            return self._ended(replace(session, outcome="failed", error=_error(exc)))
+        self._save_transcripts(session, result)
+        return self._ended(
+            replace(
+                session,
+                outcome=result.outcome,
+                final_reply=result.transcript.final_reply,
+                error=result.error,
+            )
+        )
+
+    def _ended(self, session: Session) -> Session:
+        return replace(session, status="finished", ended_at=self._clock.now())
+
+    @contextmanager
+    def _recording_end(self, session: Session) -> Iterator[None]:
+        try:
+            yield
+        except Exception:
+            # The session stays recorded as running, and its Trader stays
+            # blocked, until the next start recovers it.
+            logger.exception("Could not record the end of session %s", session.id)
+            raise
 
     def _request(self, session: Session, batch: WakeBatch) -> HarnessRequest:
         folder = self._traders.folder_of(session.trader_id)
@@ -274,3 +352,7 @@ class SessionRunner:
         except Exception:  # Losing a transcript must not lose the session's outcome.
             logger.exception("Could not save the transcripts of session %s", session.id)
 
+
+
+def _error(exc: Exception) -> str:
+    return f"{type(exc).__name__}: {exc}"

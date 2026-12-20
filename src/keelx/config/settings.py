@@ -32,6 +32,11 @@ class Settings:
         return self.data_dir / "logs"
 
     @property
+    def backups_dir(self) -> Path:
+        """Where a Trader's wiki is copied aside while its Dream runs."""
+        return self.data_dir / "backups"
+
+    @property
     def server_url(self) -> str:
         """How sessions on this machine reach keelx, for their Alarm MCP endpoint.
         A wildcard bind address is reached through the loopback address."""

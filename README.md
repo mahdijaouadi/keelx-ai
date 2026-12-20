@@ -26,7 +26,7 @@ Settings come from environment variables:
 
 | Variable | Default | |
 | --- | --- | --- |
-| `KEELX_DATA_DIR` | `~/.keelx` | Holds `traders/<id>/`, `secrets/`, `logs/` and the database |
+| `KEELX_DATA_DIR` | `~/.keelx` | Holds `traders/<id>/`, `secrets/`, `logs/`, `backups/` and the database |
 | `KEELX_DATABASE_URL` | `sqlite:///<data dir>/keelx.db` | |
 | `KEELX_TELEMETRY_ENDPOINT` | unset | OpenTelemetry endpoint |
 | `KEELX_MAX_CONCURRENT_SESSIONS` | `2` | Sessions running at once, across all Traders |
@@ -76,6 +76,19 @@ curl -X POST localhost:8000/traders/swing/resume  # everything held is delivered
 ```
 
 A session already running when a Trader is paused is left to finish. The pause survives a restart, and `GET /traders/{id}` shows `paused`. Across all Traders at most `KEELX_MAX_CONCURRENT_SESSIONS` sessions run at once; a Trader beyond the limit waits for a free slot, the one waiting longest first.
+
+### Dreams
+
+A Trader appends what it learns to its append-only `salient.md`; a Dream turns the new entries into its wiki, a graph of linked pages under `wiki/`, of which the Dream is the only writer. A Dream runs weekly at the `[dream]` `day` and `time` of `trader.toml` (in America/New_York), but only if the salient log has new entries since the last Dream; a Dream time missed while keelx was stopped is caught up once. You can also queue one at any time:
+
+```sh
+curl -X POST localhost:8000/traders/swing/dreams   # 202 {"id": "<session id>"}
+curl localhost:8000/sessions/<session id>          # kind "dream": queued, running, then finished
+```
+
+A Dream is a session of its Trader: it waits while a Wake runs, Wakes wait while it runs, it takes one of the `KEELX_MAX_CONCURRENT_SESSIONS` slots, and a paused Trader holds it. A Trader has at most one Dream queued; queuing again returns that one. Its first message holds `dream.md` (the Trader's own Dream instructions, from the template: the page conventions live there), the salient entries added since the last Dream, the paths of the keelx transcripts of the Wakes since then (the session may read `logs/<id>/sessions/`) and the orders and fills since then, from Alpaca. It gets no MCP server: it neither trades nor sets Alarms.
+
+Before a Dream, keelx copies `wiki/` to `backups/<id>/<session id>/`. If the Dream succeeds, the copy is deleted and the salient offset moves past the entries it read. If it fails, times out, or is cut off by a server stop (restored at the next start), the wiki is put back as it was and the offset stays, so the next Dream redoes the work. A copy that cannot be restored is kept there, and logged.
 
 ## Tests
 

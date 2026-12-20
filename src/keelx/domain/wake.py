@@ -1,4 +1,4 @@
-"""Nudges, and the Sessions that deliver them, with Firings, as Wakes."""
+"""Nudges, and the Sessions that deliver them, with Firings, as Wakes; and Dreams."""
 
 from __future__ import annotations
 
@@ -8,8 +8,9 @@ from typing import Literal
 
 from .alarm import Firing
 
-SessionKind = Literal["wake"]
-SessionStatus = Literal["running", "finished"]
+SessionKind = Literal["wake", "dream"]
+# Only a Dream is ever queued: a Wake session starts as it is created.
+SessionStatus = Literal["queued", "running", "finished"]
 SessionOutcome = Literal["succeeded", "failed", "timed_out"]
 
 
@@ -36,10 +37,13 @@ class Nudge:
 
 @dataclass(frozen=True)
 class Session:
-    """One run of a Trader. A Wake session delivers a batch of Nudges and Firings.
+    """One run of a Trader. A Wake session delivers a batch of Nudges and
+    Firings; a Dream turns new salient entries into the Trader's wiki.
 
-    `outcome`, `final_reply`, `error` and `ended_at` are set when it finishes.
-    A failed or timed-out session's batch is dropped, not retried.
+    A Dream is queued first, and `started_at` holds when it was queued until it
+    starts. `outcome`, `final_reply`, `error` and `ended_at` are set when it
+    finishes. A failed or timed-out Wake's batch is dropped, not retried; a
+    failed or timed-out Dream's wiki is restored, and the next Dream redoes it.
     """
 
     id: str

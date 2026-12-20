@@ -10,6 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import cast
 
+from keelx.domain.dream import DreamState
 from keelx.domain.trader import Trader, TraderAlreadyExists
 from keelx.domain.alarm import Alarm, Firing, PriceDirection, PriceLevel
 from keelx.domain.wake import Nudge, Session, WakeBatch
@@ -37,6 +38,16 @@ CREATE INDEX IF NOT EXISTS sessions_by_trader ON sessions (trader_id, started_at
 -- A Trader never has two sessions running at once.
 CREATE UNIQUE INDEX IF NOT EXISTS one_running_session_per_trader
     ON sessions (trader_id) WHERE status = 'running';
+-- Nor two Dreams queued.
+CREATE UNIQUE INDEX IF NOT EXISTS one_queued_dream_per_trader
+    ON sessions (trader_id) WHERE status = 'queued';
+-- A Trader created by an older keelx has no row: its Dreams start at offset 0.
+CREATE TABLE IF NOT EXISTS dream_state (
+    trader_id TEXT PRIMARY KEY,
+    salient_offset INTEGER NOT NULL DEFAULT 0,
+    last_dream_at TEXT,
+    last_slot TEXT
+);
 CREATE TABLE IF NOT EXISTS nudges (
     nudge_id TEXT PRIMARY KEY,
     trader_id TEXT NOT NULL,
@@ -116,6 +127,7 @@ class SqliteStore:
         self.nudges = SqliteNudgeRepository(self._connect)
         self.alarms = SqliteAlarmRepository(self._connect)
         self.sessions = SqliteSessionRepository(self._connect)
+        self.dreams = SqliteDreamRepository(self._connect, self.sessions)
 
     @classmethod
     def from_url(cls, url: str) -> SqliteStore:
@@ -291,6 +303,12 @@ def _price_level(symbol: str | None, level: str | None, direction: str | None) -
     return PriceLevel(symbol=symbol, level=Decimal(level), direction=cast(PriceDirection, direction))
 
 
+# Every Nudge and Firing no session has taken yet, with when it arrived.
+_PENDING_ITEMS = (
+    "SELECT trader_id, created_at AS at FROM nudges WHERE session_id IS NULL "
+    "UNION ALL SELECT trader_id, fired_at FROM firings WHERE session_id IS NULL"
+)
+
 _SESSION_COLUMNS = (
     "session_id, trader_id, kind, status, outcome, final_reply, error, started_at, ended_at"
 )
@@ -304,8 +322,8 @@ class SqliteSessionRepository:
         with self._connect() as db:
             rows = db.execute(
                 "SELECT p.trader_id, p.at FROM ("
-                "SELECT trader_id, created_at AS at FROM nudges WHERE session_id IS NULL "
-                "UNION ALL SELECT trader_id, fired_at FROM firings WHERE session_id IS NULL"
+                f"{_PENDING_ITEMS} "
+                "UNION ALL SELECT trader_id, started_at FROM sessions WHERE status = 'queued'"
                 ") p JOIN traders t ON t.trader_id = p.trader_id WHERE t.paused = 0"
             ).fetchall()
         # Nudge times are not stored normalized, so compare them as UTC datetimes.
@@ -315,6 +333,13 @@ class SqliteSessionRepository:
             if trader_id not in oldest or moment < oldest[trader_id]:
                 oldest[trader_id] = moment
         return sorted(oldest, key=lambda trader_id: (oldest[trader_id], trader_id))
+
+    def oldest_pending_at(self, trader_id: str) -> datetime | None:
+        with self._connect() as db:
+            rows = db.execute(
+                f"SELECT at FROM ({_PENDING_ITEMS}) WHERE trader_id = ?", (trader_id,)
+            ).fetchall()
+        return min((datetime.fromisoformat(at) for (at,) in rows), default=None)
 
     def start_wake(self, session: Session) -> WakeBatch | None:
         with self._connect() as db:
@@ -369,24 +394,17 @@ class SqliteSessionRepository:
 
     def finish(self, session: Session) -> None:
         with self._connect() as db:
-            db.execute(
-                "UPDATE sessions SET status = ?, outcome = ?, final_reply = ?, error = ?, "
-                "ended_at = ? WHERE session_id = ?",
-                (
-                    session.status, session.outcome, session.final_reply, session.error,
-                    _iso(session.ended_at), session.id,
-                ),
-            )
+            _finish(db, session)
 
     def get(self, session_id: str) -> Session | None:
-        found = self._select("WHERE session_id = ?", (session_id,))
+        found = self.select("WHERE session_id = ?", (session_id,))
         return found[0] if found else None
 
     def list_for_trader(self, trader_id: str) -> list[Session]:
-        return self._select("WHERE trader_id = ? ORDER BY started_at, rowid", (trader_id,))
+        return self.select("WHERE trader_id = ? ORDER BY started_at, rowid", (trader_id,))
 
     def running_for(self, trader_id: str) -> Session | None:
-        found = self._select("WHERE trader_id = ? AND status = 'running'", (trader_id,))
+        found = self.select("WHERE trader_id = ? AND status = 'running'", (trader_id,))
         return found[0] if found else None
 
     def fail_all_running(self, error: str, ended_at: datetime) -> list[Session]:
@@ -404,7 +422,8 @@ class SqliteSessionRepository:
             )
         return [s for s in (self.get(i) for i in ids) if s is not None]
 
-    def _select(self, where: str, params: tuple[str, ...]) -> list[Session]:
+    def select(self, where: str, params: tuple[str, ...]) -> list[Session]:
+        """Sessions matching a WHERE clause; for this adapter's repositories only."""
         with self._connect() as db:
             rows = db.execute(f"SELECT {_SESSION_COLUMNS} FROM sessions {where}", params).fetchall()
             nudges: dict[str, list[str]] = {}
@@ -438,6 +457,103 @@ class SqliteSessionRepository:
             for (session_id, trader_id, kind, status, outcome, final_reply, error,
                  started_at, ended_at) in rows
         ]
+
+
+def _finish(db: sqlite3.Connection, session: Session) -> None:
+    db.execute(
+        "UPDATE sessions SET status = ?, outcome = ?, final_reply = ?, error = ?, "
+        "ended_at = ? WHERE session_id = ?",
+        (
+            session.status, session.outcome, session.final_reply, session.error,
+            _iso(session.ended_at), session.id,
+        ),
+    )
+
+
+class SqliteDreamRepository:
+    def __init__(self, connect: Connect, sessions: SqliteSessionRepository) -> None:
+        self._connect = connect
+        self._sessions = sessions
+
+    def queue(self, session: Session, *, slot: datetime | None = None) -> Session:
+        try:
+            with self._connect() as db:
+                existing = db.execute(
+                    "SELECT session_id FROM sessions WHERE trader_id = ? AND status = 'queued'",
+                    (session.trader_id,),
+                ).fetchone()
+                if existing is None:
+                    db.execute(
+                        f"INSERT INTO sessions ({_SESSION_COLUMNS}) "
+                        "VALUES (?, ?, 'dream', 'queued', NULL, NULL, NULL, ?, NULL)",
+                        (session.id, session.trader_id, session.started_at.isoformat()),
+                    )
+                if slot is not None:
+                    _upsert_state(db, session.trader_id, "last_slot", _utc(slot))
+        except sqlite3.IntegrityError:  # Another Dream was queued meanwhile: return it.
+            pass
+        queued = self.queued(session.trader_id)
+        assert queued is not None, "a Dream was just queued"
+        return queued
+
+    def queued(self, trader_id: str) -> Session | None:
+        found = self._sessions.select(
+            "WHERE trader_id = ? AND status = 'queued'", (trader_id,)
+        )
+        return found[0] if found else None
+
+    def start(self, session_id: str, started_at: datetime) -> Session | None:
+        try:
+            with self._connect() as db:
+                changed = db.execute(
+                    "UPDATE sessions SET status = 'running', started_at = ? "
+                    "WHERE session_id = ? AND status = 'queued' AND EXISTS ("
+                    "SELECT 1 FROM traders t WHERE t.trader_id = sessions.trader_id "
+                    "AND t.paused = 0)",
+                    (started_at.isoformat(), session_id),
+                ).rowcount
+        except sqlite3.IntegrityError:  # Its Trader is already in a session.
+            return None
+        return self._sessions.get(session_id) if changed == 1 else None
+
+    def finish(self, session: Session, *, salient_offset: int | None) -> None:
+        with self._connect() as db:
+            _finish(db, session)
+            if salient_offset is not None:
+                _upsert_state(db, session.trader_id, "salient_offset", salient_offset)
+                _upsert_state(db, session.trader_id, "last_dream_at", _utc(session.started_at))
+
+    def state(self, trader_id: str) -> DreamState:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT salient_offset, last_dream_at, last_slot FROM dream_state "
+                "WHERE trader_id = ?",
+                (trader_id,),
+            ).fetchone()
+        if row is None:
+            return DreamState()
+        salient_offset, last_dream_at, last_slot = row
+        return DreamState(
+            salient_offset=salient_offset,
+            last_dream_at=_datetime_or_none(last_dream_at),
+            last_slot=_datetime_or_none(last_slot),
+        )
+
+    def set_salient_offset(self, trader_id: str, salient_offset: int) -> None:
+        with self._connect() as db:
+            _upsert_state(db, trader_id, "salient_offset", salient_offset)
+
+    def skip_slot(self, trader_id: str, slot: datetime) -> None:
+        with self._connect() as db:
+            _upsert_state(db, trader_id, "last_slot", _utc(slot))
+
+
+def _upsert_state(db: sqlite3.Connection, trader_id: str, column: str, value: object) -> None:
+    db.execute(
+        f"INSERT INTO dream_state (trader_id, {column}) VALUES (?, ?) "
+        f"ON CONFLICT (trader_id) DO UPDATE SET {column} = excluded.{column}",
+        (trader_id, value),
+    )
 
 
 def _iso(value: datetime | None) -> str | None:

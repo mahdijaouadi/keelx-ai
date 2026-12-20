@@ -2,7 +2,7 @@
 
     uvicorn keelx.app:app
 
-Background work (Scheduler, Watcher, session runner) and each Trader's Alarm
+Background work (Scheduler, Watcher, weekly Dreams, session runner) and each Trader's Alarm
 MCP endpoint are tied to the lifespan.
 """
 
@@ -88,6 +88,12 @@ class NudgeRequest(BaseModel):
 
 
 class NudgeAccepted(BaseModel):
+    id: str
+
+
+class DreamAccepted(BaseModel):
+    """The queued Dream's session ID: follow it at `/sessions/{id}`."""
+
     id: str
 
 
@@ -185,9 +191,15 @@ def create_app(core_factory: Callable[[], Core] = build_production_core) -> Fast
             try:
                 core.watcher.start()
                 try:
-                    async with alarm_mcp.run():
-                        logger.info("keelx started with data folder %s", core.settings.data_dir)
-                        yield
+                    core.dreams.start()
+                    try:
+                        async with alarm_mcp.run():
+                            logger.info(
+                                "keelx started with data folder %s", core.settings.data_dir
+                            )
+                            yield
+                    finally:
+                        core.dreams.stop()
                 finally:
                     core.watcher.stop()
             finally:
@@ -241,6 +253,12 @@ def create_app(core_factory: Callable[[], Core] = build_production_core) -> Fast
     @app.post("/traders/{trader_id}/nudges", status_code=status.HTTP_202_ACCEPTED)
     def nudge_trader(trader_id: str, body: NudgeRequest, core: CoreDep) -> NudgeAccepted:
         return NudgeAccepted(id=core.nudges.nudge(trader_id, body.message).id)
+
+    @app.post("/traders/{trader_id}/dreams", status_code=status.HTTP_202_ACCEPTED)
+    def queue_dream(trader_id: str, core: CoreDep) -> DreamAccepted:
+        """Queue a Dream now; it waits for the Trader's session slot. A Dream
+        already queued is returned instead of a second one."""
+        return DreamAccepted(id=core.dreams.request(trader_id).id)
 
     @app.get("/traders/{trader_id}/sessions")
     def list_sessions(trader_id: str, core: CoreDep) -> list[SessionView]:

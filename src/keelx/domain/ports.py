@@ -7,6 +7,7 @@ from typing import Protocol
 
 from .alarm import Alarm, Firing
 from .broker import Account, Order, Position
+from .dream import DreamState
 from .harness import HarnessRequest, HarnessResult
 from .market import Bar, MarketDay
 from .trader import AlpacaCredentials, Trader
@@ -77,7 +78,11 @@ class AlarmRepository(Protocol):
 class SessionRepository(Protocol):
     def traders_with_pending(self) -> list[str]:
         """IDs of the Traders that are not paused and have Nudges or Firings no
-        session has taken yet, the one waiting longest first."""
+        session has taken yet, or a queued Dream, the one waiting longest first."""
+        ...
+
+    def oldest_pending_at(self, trader_id: str) -> datetime | None:
+        """When the Trader's oldest Nudge or Firing no session has taken yet arrived."""
         ...
 
     def start_wake(self, session: Session) -> WakeBatch | None:
@@ -103,6 +108,33 @@ class SessionRepository(Protocol):
         ...
 
 
+class DreamRepository(Protocol):
+    def queue(self, session: Session, *, slot: datetime | None = None) -> Session:
+        """Store a queued Dream, unless the Trader already has one: then return
+        that one. With `slot`, also record it as the last weekly Dream time handled."""
+        ...
+
+    def queued(self, trader_id: str) -> Session | None: ...
+
+    def start(self, session_id: str, started_at: datetime) -> Session | None:
+        """Mark a queued Dream running from `started_at`. None, changing
+        nothing, if the Trader is paused or the Dream is no longer queued."""
+        ...
+
+    def finish(self, session: Session, *, salient_offset: int | None) -> None:
+        """Record a Dream's end and, in the same transaction, when given, move
+        the salient offset to `salient_offset` and the last Dream to its start."""
+        ...
+
+    def state(self, trader_id: str) -> DreamState: ...
+
+    def set_salient_offset(self, trader_id: str, salient_offset: int) -> None: ...
+
+    def skip_slot(self, trader_id: str, slot: datetime) -> None:
+        """Record a weekly Dream time as handled without queuing a Dream."""
+        ...
+
+
 class Store(Protocol):
     @property
     def traders(self) -> TraderRepository: ...
@@ -116,9 +148,15 @@ class Store(Protocol):
     @property
     def sessions(self) -> SessionRepository: ...
 
+    @property
+    def dreams(self) -> DreamRepository: ...
+
 
 class Harness(Protocol):
     """Runs one session of a Trader to its end.
+
+    The session works in `request.working_dir` and may also read the folders
+    in `request.readable_dirs`.
 
     The adapter stops a session that runs past `request.timeout` and reports it
     as timed out. It reports a session that crashes as failed, with whatever
