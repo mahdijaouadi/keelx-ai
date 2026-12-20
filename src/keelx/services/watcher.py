@@ -14,6 +14,9 @@ bar is. A bar the provider had not yet published starts after it, so it is not
 skipped either. A new Alarm's Checkpoint is the moment it was set: price moves
 before then never fire it, and its first bar is the next full one.
 
+At startup, `catch_up()` scans every active price Alarm once, market open or
+not, so crosses that happened while keelx was stopped are found.
+
 In the server, `start()` runs a loop on a background thread. Tests advance the
 FakeClock and call `tick_due()` instead.
 """
@@ -80,6 +83,27 @@ class Watcher:
             self._runner.notify()
         return fired
 
+    def catch_up(self) -> list[Firing]:
+        """At startup, scan every Trader's active price Alarms from their
+        Checkpoints to now, whether or not the market is open, so a cross that
+        happened while keelx was stopped fires with its bar's time. It leaves
+        the tick cadence alone: if the market is open, the loop's first tick
+        scans again from the advanced Checkpoints."""
+        now = self._clock.now()
+        fired: list[Firing] = []
+        for trader in self._store.traders.list():
+            try:
+                alarms = self._store.alarms.active_price_alarms(trader.id)
+                credentials = self._credentials_for(trader.id) if alarms else None
+                if credentials is None:
+                    continue
+                fired += self._scan_all(credentials, alarms, now)
+            except Exception:  # One Trader's problem must not stop the others' catch-up.
+                logger.exception("Could not catch up the price Alarms of Trader %s", trader.id)
+        if fired:
+            self._runner.notify()
+        return fired
+
     def start(self) -> None:
         self._stopping.clear()
         self._loop = threading.Thread(target=self._run_loop, name="keelx-watcher", daemon=True)
@@ -107,17 +131,26 @@ class Watcher:
         last = self._last_tick.get(trader_id)
         if last is not None and now < last + interval:
             return []
-        credentials = self._secrets.load_alpaca(trader_id)
+        credentials = self._credentials_for(trader_id)
         if credentials is None:
-            if trader_id not in self._warned_no_keys:
-                logger.warning("Trader %s has price Alarms but no Alpaca keys", trader_id)
-                self._warned_no_keys.add(trader_id)
             return []
         if not self._market_open(credentials, now):
             return []
         # Keep the cadence when this look is a little late; restart it after a gap.
         on_time = last is not None and now < last + 2 * interval
         self._last_tick[trader_id] = last + interval if last and on_time else now
+        return self._scan_all(credentials, alarms, now)
+
+    def _credentials_for(self, trader_id: str) -> AlpacaCredentials | None:
+        credentials = self._secrets.load_alpaca(trader_id)
+        if credentials is None and trader_id not in self._warned_no_keys:
+            logger.warning("Trader %s has price Alarms but no Alpaca keys", trader_id)
+            self._warned_no_keys.add(trader_id)
+        return credentials
+
+    def _scan_all(
+        self, credentials: AlpacaCredentials, alarms: list[Alarm], now: datetime
+    ) -> list[Firing]:
         firings = [self._scan(credentials, alarm, now) for alarm in alarms]
         return [f for f in firings if f is not None]
 

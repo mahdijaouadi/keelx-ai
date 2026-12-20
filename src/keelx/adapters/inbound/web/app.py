@@ -8,6 +8,7 @@ MCP endpoint are tied to the lifespan.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -172,10 +173,12 @@ def create_app(core_factory: Callable[[], Core] = build_production_core) -> Fast
         core = core_factory()
         app.state.core = core
         app.state.alarm_mcp = alarm_mcp = build_alarm_mcp(core)
-        # Overdue Alarms fire first, so they join the first Wakes.
-        core.scheduler.start()
+        # Everything missed while stopped fires before the runner starts, so
+        # each Trader gets it all in one Wake.
+        await asyncio.to_thread(core.catch_up)
+        core.runner.start()
         try:
-            core.runner.start()
+            core.scheduler.start()
             try:
                 core.watcher.start()
                 try:
@@ -185,9 +188,9 @@ def create_app(core_factory: Callable[[], Core] = build_production_core) -> Fast
                 finally:
                     core.watcher.stop()
             finally:
-                core.runner.stop()
+                core.scheduler.stop()
         finally:
-            core.scheduler.stop()
+            core.runner.stop()
 
     app = FastAPI(title="keelx", lifespan=lifespan)
     app.router.routes.append(alarm_mcp_route(alarm_mcp_manager))
