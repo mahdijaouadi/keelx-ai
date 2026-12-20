@@ -3,7 +3,8 @@
 A due Alarm becomes a pending Firing that carries the Alarm's scheduled time,
 and the session runner delivers it in the Trader's next Wake, like a Nudge.
 Alarms have no expiry: one that came due while the Scheduler was not looking
-(for example while the server was stopped) still fires, with its own time.
+(for example while the server was stopped) still fires, with its own time:
+the startup catch-up (`Core.catch_up`) fires those before any Wake starts.
 
 In the server, `start()` runs a loop on a background thread that sleeps until
 the next Alarm is due, or until the Alarms change. Tests advance the FakeClock
@@ -64,11 +65,8 @@ class Scheduler:
         self._changed.set()
 
     def start(self) -> None:
-        """Fire what is already due, then start the background loop."""
-        try:
-            self.fire_due()
-        except Exception:  # The loop retries: a bad Alarm must not stop keelx starting.
-            logger.exception("Could not fire due Alarms at startup")
+        """Start the background loop. Overdue Alarms are fired by the startup
+        catch-up before it; any left are fired by the loop's first look."""
         self._stopping.clear()
         self._loop = threading.Thread(target=self._run_loop, name="keelx-scheduler", daemon=True)
         self._loop.start()

@@ -6,11 +6,13 @@ SQLite database in a temp folder.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 from keelx.adapters.outbound.file_secrets import FileSecretStore
 from keelx.adapters.outbound.sqlite_store import SqliteStore
 from keelx.config.settings import Settings
+from keelx.domain.alarm import Firing
 from keelx.domain.ports import Broker, Clock, Harness, MarketData, SecretStore, Store
 from keelx.services.alarms import AlarmService
 from keelx.services.scheduler import Scheduler
@@ -19,6 +21,8 @@ from keelx.services.traders import TraderService
 from keelx.services.transcripts import TranscriptFiles
 from keelx.services.wakes import NudgeService, SessionService
 from keelx.services.watcher import Watcher
+
+logger = logging.getLogger("keelx.startup")
 
 
 @dataclass
@@ -34,6 +38,24 @@ class Core:
     watcher: Watcher
     runner: SessionRunner
     transcripts: TranscriptFiles
+
+    def catch_up(self) -> list[Firing]:
+        """Fire what came due while keelx was stopped: overdue time Alarms with
+        their original times, and price crosses found from each Checkpoint.
+        Run it before the session runner starts, so each Trader gets all of
+        its missed Firings in one Wake."""
+        fired: list[Firing] = []
+        # What fails here is retried by the Scheduler and Watcher loops: it
+        # must not stop keelx starting.
+        try:
+            fired += self.scheduler.fire_due()
+        except Exception:
+            logger.exception("Could not fire overdue time Alarms at startup")
+        try:
+            fired += self.watcher.catch_up()
+        except Exception:
+            logger.exception("Could not catch up price Alarms at startup")
+        return fired
 
 
 def build_core(
