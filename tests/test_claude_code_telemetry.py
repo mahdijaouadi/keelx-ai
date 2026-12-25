@@ -28,12 +28,16 @@ def test_claude_code_exports_its_telemetry_tagged_with_the_session_ids() -> None
     assert env["CLAUDE_CODE_ENABLE_TELEMETRY"] == "1"
     assert env["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://127.0.0.1:4318"
     assert env["OTEL_EXPORTER_OTLP_PROTOCOL"] == "http/protobuf"
-    for signal in ("METRICS", "LOGS", "TRACES"):
+    for signal in ("LOGS", "TRACES"):
         assert env[f"OTEL_{signal}_EXPORTER"] == "otlp"
     assert env["OTEL_RESOURCE_ATTRIBUTES"] == "trader_id=swing,session_id=0123abcd"
-    # Its own session.id would also become Prometheus' session_id label.
-    assert env["OTEL_METRICS_INCLUDE_SESSION_ID"] == "false"
     assert "TRACEPARENT" not in env
+
+
+def test_claude_code_sends_no_metrics() -> None:
+    env = telemetry_env(REQUEST, "http://127.0.0.1:4318")
+
+    assert env["OTEL_METRICS_EXPORTER"] == "none"
 
 
 def test_claude_code_joins_the_trace_of_the_current_session_span() -> None:

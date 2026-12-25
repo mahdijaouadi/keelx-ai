@@ -4,8 +4,8 @@
 #   docker compose up -d        # or docker-compose up -d
 #   KEELX_TELEMETRY_ENDPOINT=http://127.0.0.1:4318 uvicorn keelx.app:app
 #
-# Grafana: http://127.0.0.1:3000 (admin/admin). If port 3000 is taken, set
-# GRAFANA_PORT. Every port is bound to localhost only.
+# Grafana: http://127.0.0.1:${GRAFANA_PORT:-3000} (admin/admin); set
+# GRAFANA_PORT if 3000 is taken. Every port is bound to localhost only.
 services:
   otel-lgtm:
     image: grafana/otel-lgtm:${OTEL_LGTM_VERSION:-latest}
@@ -13,11 +13,6 @@ services:
       - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"  # Grafana
       - "127.0.0.1:4317:4317"  # OTLP gRPC
       - "127.0.0.1:4318:4318"  # OTLP HTTP: keelx and Claude Code send here
-    environment:
-      # keelx and Claude Code send delta metrics: each session's totals once.
-      # Prometheus stores each delta point as one sample; without this flag it
-      # drops them.
-      PROMETHEUS_EXTRA_ARGS: "--enable-feature=otlp-native-delta-ingestion"
     volumes:
       - otel-lgtm-data:/data
     restart: unless-stopped

@@ -1,7 +1,7 @@
 """The keelx transcript format, defined at the Harness port.
 
 Every Harness adapter converts its own output into this format, so Dreams and
-metrics never depend on a particular harness.
+session totals never depend on a particular harness.
 """
 
 from __future__ import annotations

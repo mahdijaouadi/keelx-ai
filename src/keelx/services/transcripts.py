@@ -3,7 +3,7 @@
     logs/<trader_id>/sessions/<session_id>/raw.log          the harness's own output
     logs/<trader_id>/sessions/<session_id>/transcript.json  the keelx transcript
 
-Dreams and metrics read the normalized copy; the raw one is for debugging.
+Dreams and session totals read the normalized copy; the raw one is for debugging.
 """
 
 from __future__ import annotations

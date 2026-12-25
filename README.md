@@ -28,7 +28,7 @@ Settings come from environment variables:
 | --- | --- | --- |
 | `KEELX_DATA_DIR` | `~/.keelx` | Holds `traders/<id>/`, `secrets/`, `logs/`, `backups/` and the database |
 | `KEELX_DATABASE_URL` | `sqlite:///<data dir>/keelx.db` | |
-| `KEELX_TELEMETRY_ENDPOINT` | unset | OTLP/HTTP endpoint for traces and metrics, such as `http://127.0.0.1:4318`; unset sends none |
+| `KEELX_TELEMETRY_ENDPOINT` | unset | OTLP/HTTP endpoint for traces (keelx's and Claude Code's) and Claude Code's events, such as `http://127.0.0.1:4318`; unset sends none |
 | `KEELX_MAX_CONCURRENT_SESSIONS` | `2` | Sessions running at once, across all Traders |
 | `KEELX_BIND_ADDRESS` | `127.0.0.1` | Used by `uv run keelx`; with plain `uvicorn`, pass `--host` too |
 | `KEELX_PORT` | `8000` | Used by `uv run keelx`; with plain `uvicorn`, pass the same `--port` |
@@ -112,28 +112,25 @@ docker compose up -d     # Grafana's otel-lgtm stack; GRAFANA_PORT=3001 if 3000 
 KEELX_TELEMETRY_ENDPOINT=http://127.0.0.1:4318 uv run keelx
 ```
 
-Grafana is at http://127.0.0.1:3000 (admin/admin). The compose file turns on Prometheus' `otlp-native-delta-ingestion`: keelx and Claude Code send delta metrics, which a stock Prometheus drops.
+Grafana is at http://127.0.0.1:3000 (admin/admin), or on `GRAFANA_PORT` if you set it.
 
-- **Traces (Tempo).** A Wake is a `keelx.wake` span, from when its oldest Nudge or Firing arrived to the end of its session, around a `keelx.session` span for the run. A Dream is a `keelx.session` span alone. Claude Code's own spans (`claude_code.interaction`, `claude_code.llm_request`, `claude_code.tool`, beta) join the same trace under `keelx.session`. Find a session's trace with TraceQL `{ span.session_id = "<session id>" }`.
-- **Metrics (Prometheus).** keelx records each session's totals once: `keelx_session_duration_seconds`, `keelx_session_{input,output,cache_write,cache_read}_tokens`, `keelx_session_turns`, `keelx_session_tool_calls`, `keelx_session_skills`, `keelx_session_trades` (histograms: one `_sum` sample is one session's value), and `keelx_session_skill_uses_total` per `skill`. Claude Code adds its own `claude_code_*` metrics, such as `claude_code_token_usage_tokens_total` and `claude_code_cost_usage_USD_total`.
-- **Events (Loki).** Claude Code's events: prompts, API requests, tool results.
+keelx sends **no metrics**, and has Claude Code send none either: a session's numbers are on its trace. Telemetry is:
 
-Everything carries `trader_id` and `session_id` (keelx's session ID, Claude Code's included); keelx's session metrics also carry `kind` (`wake` or `dream`) and `outcome`.
+- **Traces (Tempo).** A Wake is a `keelx.wake` span, from when its oldest Nudge or Firing arrived to the end of its session, around a `keelx.session` span for the run; the Wake span carries `nudges` and `firings`. A Dream is a `keelx.session` span alone. Claude Code's own spans (`claude_code.interaction`, `claude_code.llm_request`, `claude_code.tool`, beta) join the same trace under `keelx.session`.
+- **Events (Loki).** Claude Code's events: prompts, API requests (with tokens and cost), tool decisions and results.
 
-Each sample is one session, so these PromQL queries derive the session metrics over a window (here a week; `[1d]` for a day):
+Every span and event carries `trader_id` and `session_id`: keelx's spans as span attributes, Claude Code's spans and events as resource attributes (in TraceQL, `.session_id` matches both). Each `keelx.session` span also carries `kind` (`wake` or `dream`), `outcome`, and the session totals as attributes: `input_tokens`, `output_tokens`, `cache_write_tokens`, `cache_read_tokens`, `turns`, `tool_calls`, `skills`, and `trades` when the Broker could tell. A session's duration is its span's duration. A failed or timed-out session's span has error status.
 
-| Metric | PromQL |
+Find sessions in Tempo with TraceQL:
+
+| Question | TraceQL |
 |---|---|
-| Average session duration | `avg(sum_over_time(keelx_session_duration_seconds_sum[7d]))` |
-| Median session duration | `quantile(0.5, sum_over_time(keelx_session_duration_seconds_sum[7d]))` |
-| Average / median tokens per session | the same with `keelx_session_input_tokens_sum` (or `output`, `cache_write`, `cache_read`) |
-| Trades per session | `avg(sum_over_time(keelx_session_trades_sum[7d]))` |
-| Sessions per day per Trader | `sum by (trader_id) (count_over_time(keelx_session_duration_seconds_count[1d]))` |
-| Tool calls / skills per session | `avg(sum_over_time(keelx_session_tool_calls_sum[7d]))`, `avg(sum_over_time(keelx_session_skills_sum[7d]))` |
-| Sessions using each skill | `sum by (skill) (sum_over_time(keelx_session_skill_uses_total[7d]))` |
-| Cost per Trader (Claude Code) | `sum by (trader_id) (sum_over_time(claude_code_cost_usage_USD_total[7d]))` |
-
-Filter by Trader with `{trader_id="swing"}`, or group with `by (trader_id)`. Metrics are sent every 15 seconds, so a session shows up shortly after it ends.
+| One session | `{ span.session_id = "<session id>" }` |
+| One Trader's sessions | `{ name = "keelx.session" && span.trader_id = "swing" }` |
+| Dreams only | `{ name = "keelx.session" && span.kind = "dream" }` |
+| Failed sessions | `{ name = "keelx.session" && status = error }` |
+| Sessions above a token threshold | `{ name = "keelx.session" && span.input_tokens > 100000 }` |
+| Sessions that ran over 10 minutes | `{ name = "keelx.session" && duration > 10m }` |
 
 ## Tests
 

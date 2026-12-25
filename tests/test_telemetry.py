@@ -1,12 +1,12 @@
-"""OpenTelemetry: Wake and Session spans and per-session metrics, all tagged
-with trader_id and session_id. The core's telemetry is the real OpenTelemetry
-adapter, exporting to in-memory readers."""
+"""OpenTelemetry: Wake and Session spans, tagged with trader_id and
+session_id, the session span carrying the session's totals. The core's
+telemetry is the real OpenTelemetry adapter, exporting to an in-memory span
+exporter."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any
 
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.trace import StatusCode
@@ -29,23 +29,6 @@ def ns(moment: datetime) -> int:
 
 def spans_named(world: World, name: str) -> list[ReadableSpan]:
     return [s for s in world.spans.get_finished_spans() if s.name == name]
-
-
-def metric_points(world: World) -> dict[str, list[tuple[dict[str, Any], float]]]:
-    """Each metric's data points: their attributes and their value (a
-    histogram's sum)."""
-    data = world.metrics.get_metrics_data()
-    points: dict[str, list[tuple[dict[str, Any], float]]] = {}
-    assert data is not None
-    for resource_metrics in data.resource_metrics:
-        for scope in resource_metrics.scope_metrics:
-            for metric in scope.metrics:
-                for point in metric.data.data_points:
-                    value = getattr(point, "sum", None)
-                    if value is None:
-                        value = getattr(point, "value")
-                    points.setdefault(metric.name, []).append((dict(point.attributes or {}), value))
-    return points
 
 
 EVENTS = (
@@ -124,29 +107,6 @@ def test_a_wake_is_traced_as_a_wake_span_around_its_session_span(world: World) -
     assert session.status.status_code == StatusCode.UNSET
 
 
-def test_each_session_records_its_totals_as_metrics_tagged_with_its_ids(world: World) -> None:
-    session_id = run_one_wake(world)
-
-    points = metric_points(world)
-
-    tags = {"trader_id": "swing", "session_id": session_id, "kind": "wake",
-            "outcome": "succeeded"}
-    expected = {
-        "keelx.session.duration": 240.0,
-        "keelx.session.input_tokens": 10,
-        "keelx.session.output_tokens": 20,
-        "keelx.session.cache_write_tokens": 30,
-        "keelx.session.cache_read_tokens": 40,
-        "keelx.session.turns": 3,
-        "keelx.session.tool_calls": 2,
-        "keelx.session.skills": 1,
-        "keelx.session.trades": 1,
-    }
-    for name, value in expected.items():
-        assert points[name] == [(tags, value)], name
-    assert points["keelx.session.skill_uses"] == [({**tags, "skill": "breakout"}, 1)]
-
-
 def test_a_dream_is_traced_as_a_session_span_alone(world: World) -> None:
     make_trader(world)
     dream = world.core.dreams.request("swing")
@@ -159,8 +119,6 @@ def test_a_dream_is_traced_as_a_session_span_alone(world: World) -> None:
     assert session.attributes is not None
     assert session.attributes["session_id"] == dream.id
     assert session.attributes["kind"] == "dream"
-    [(tags, _)] = metric_points(world)["keelx.session.duration"]
-    assert tags["session_id"] == dream.id and tags["kind"] == "dream"
 
 
 def test_a_failed_session_is_traced_as_an_error(world: World) -> None:
@@ -174,8 +132,6 @@ def test_a_failed_session_is_traced_as_an_error(world: World) -> None:
     assert session.status.status_code == StatusCode.ERROR
     assert session.status.description == "RuntimeError: boom"
     assert session.attributes is not None and session.attributes["outcome"] == "failed"
-    [(tags, _)] = metric_points(world)["keelx.session.duration"]
-    assert tags["outcome"] == "failed"
 
 
 def test_sessions_of_different_traders_carry_their_own_ids(world: World) -> None:
@@ -196,8 +152,4 @@ def test_sessions_of_different_traders_carry_their_own_ids(world: World) -> None
         for span in spans_named(world, "keelx.session")
         if span.attributes is not None
     }
-    measured = {
-        (tags["trader_id"], tags["session_id"])
-        for tags, _ in metric_points(world)["keelx.session.tool_calls"]
-    }
-    assert traced == measured == ids
+    assert traced == ids

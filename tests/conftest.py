@@ -4,8 +4,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from opentelemetry.sdk.metrics import MeterProvider
-from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -28,7 +26,6 @@ class World:
     harness: FakeHarness
     # What the core's OpenTelemetry adapter exported.
     spans: InMemorySpanExporter
-    metrics: InMemoryMetricReader
     telemetry: OtelTelemetry
     core: Core
 
@@ -55,8 +52,7 @@ def world(tmp_path: Path) -> World:
     spans = InMemorySpanExporter()
     tracer_provider = TracerProvider()
     tracer_provider.add_span_processor(SimpleSpanProcessor(spans))
-    metrics = InMemoryMetricReader()
-    telemetry = OtelTelemetry(tracer_provider, MeterProvider(metric_readers=[metrics]))
+    telemetry = OtelTelemetry(tracer_provider)
     return World(
         settings=settings,
         clock=clock,
@@ -64,7 +60,6 @@ def world(tmp_path: Path) -> World:
         market_data=market_data,
         harness=harness,
         spans=spans,
-        metrics=metrics,
         telemetry=telemetry,
         core=build_core(
             settings, clock=clock, harness=harness, broker=broker, market_data=market_data,

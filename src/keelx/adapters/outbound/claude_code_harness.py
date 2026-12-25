@@ -5,8 +5,8 @@ the input message on stdin, and streams structured JSON events on stdout.
 Those events are the raw output; they are also converted into the keelx
 transcript format.
 
-With a telemetry endpoint, Claude Code's own OpenTelemetry export (metrics,
-events and beta traces) goes there too, tagged with the session's `trader_id`
+With a telemetry endpoint, Claude Code's own OpenTelemetry export (events
+and beta traces, no metrics) goes there too, tagged with the session's `trader_id`
 and `session_id`, and its spans join the trace of the keelx session span.
 """
 
@@ -131,15 +131,16 @@ SKILL_TOOL = "Skill"
 
 
 def telemetry_env(request: HarnessRequest, endpoint: str | None) -> dict[str, str]:
-    """The environment that has Claude Code send its own telemetry to
-    `endpoint` over OTLP/HTTP, tagged with the session's IDs, as a child of the
-    span current on this thread. Empty without an endpoint."""
+    """The environment that has Claude Code send its own events and traces,
+    and no metrics, to `endpoint` over OTLP/HTTP, tagged with the session's
+    IDs, as a child of the span current on this thread. Empty without an
+    endpoint."""
     if endpoint is None:
         return {}
     env = {
         "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
         "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",  # its traces are beta
-        "OTEL_METRICS_EXPORTER": "otlp",
+        "OTEL_METRICS_EXPORTER": "none",  # session totals are on the keelx.session span
         "OTEL_LOGS_EXPORTER": "otlp",
         "OTEL_TRACES_EXPORTER": "otlp",
         "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
@@ -148,11 +149,6 @@ def telemetry_env(request: HarnessRequest, endpoint: str | None) -> dict[str, st
         "OTEL_RESOURCE_ATTRIBUTES": (
             f"trader_id={request.trader_id},session_id={request.session_id}"
         ),
-        # Claude Code's own session.id becomes the same session_id label as
-        # ours in Prometheus, merging the two: it is one-to-one with ours.
-        "OTEL_METRICS_INCLUDE_SESSION_ID": "false",
-        # Sessions are short: export more often than the default minute.
-        "OTEL_METRIC_EXPORT_INTERVAL": "10000",
     }
     carrier: dict[str, str] = {}
     propagate.inject(carrier)  # traceparent and tracestate of the current span

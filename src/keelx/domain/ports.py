@@ -217,7 +217,7 @@ class MarketData(Protocol):
 
 
 class Telemetry(Protocol):
-    """Traces and metrics of sessions, each tagged with its Trader and session IDs."""
+    """Traces of sessions, each tagged with its Trader and session IDs."""
 
     def session(
         self, session: Session, batch: WakeBatch | None
