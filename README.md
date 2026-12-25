@@ -1,6 +1,65 @@
 # keelx-ai
 KeelX — a swing-trading portfolio-manager agent built on Claude Code and Alpaca, with deterministic risk controls. Paper trading only.
 
+## Getting started
+
+### 1. Prerequisites
+
+- [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 for you). `uvx` comes with it, and each session uses it to run the Alpaca MCP server.
+- The `claude` command (Claude Code), installed and logged in. Every session runs it.
+- Alpaca **paper trading** API keys, one pair per Trader.
+- Optional: Docker, only if you want to see traces in Grafana.
+
+### 2. Install and start keelx
+
+```sh
+git clone https://github.com/mahdijaouadi/keelx-ai.git
+cd keelx-ai
+uv sync
+uv run keelx          # serves the API on http://127.0.0.1:8000; leave it running
+```
+
+With no environment variables set, keelx keeps everything in `~/.keelx` and sends no telemetry. That is all you need for a first run.
+
+### 3. Create a Trader and wake it
+
+In a second terminal:
+
+```sh
+curl -X POST localhost:8000/traders -H 'content-type: application/json' \
+  -d '{"id": "swing", "alpaca_api_key": "PK...", "alpaca_secret_key": "..."}'
+curl -X POST localhost:8000/traders/swing/nudges -H 'content-type: application/json' \
+  -d '{"message": "How is the market looking?"}'
+curl localhost:8000/traders/swing/sessions       # wait for the session to finish
+curl localhost:8000/sessions/<session id>        # its reply, outcome and totals
+```
+
+Edit the Trader's persona and settings as files in `~/.keelx/traders/swing/`.
+
+### 4. Optional: see the session's trace
+
+```sh
+docker compose up -d                                     # GRAFANA_PORT=3001 docker compose up -d if port 3000 is taken
+KEELX_TELEMETRY_ENDPOINT=http://127.0.0.1:4318 uv run keelx  # restart keelx with telemetry on
+```
+
+Send another Nudge, then in Grafana (http://127.0.0.1:3000, admin/admin) open Explore, pick Tempo and run the TraceQL query `{ span.session_id = "<session id>" }`. See [Telemetry with the otel-lgtm stack](#telemetry-with-the-otel-lgtm-stack).
+
+### Environment variables: when to set them
+
+Every setting has a working default, so a first run needs none of them. keelx reads them from the environment when it starts; it does not read a `.env` file.
+
+| Variable | Leave it unset when… | Set it when… |
+| --- | --- | --- |
+| `KEELX_DATA_DIR` | you're happy with `~/.keelx` (in your home folder, hidden because of the dot). | you want the data somewhere else, such as a separate folder to experiment in. Use the same value every time you start keelx: another folder means another set of Traders. |
+| `KEELX_DATABASE_URL` | almost always: the database is `keelx.db` inside the data folder. | you need the SQLite file outside the data folder. |
+| `KEELX_TELEMETRY_ENDPOINT` | you don't need traces. keelx and Claude Code then send nothing, and sessions, totals and transcripts work exactly the same. | you run the otel-lgtm stack (or another OTLP/HTTP collector) and want traces and Claude Code's events: `http://127.0.0.1:4318`. |
+| `KEELX_MAX_CONCURRENT_SESSIONS` | 2 sessions at once, across all Traders, is fine. | you run many Traders and want more sessions in parallel, or 1 to save on Claude usage. |
+| `KEELX_BIND_ADDRESS` | keelx is only used from this machine, which is the safe choice because there is no authentication. | you really mean to listen elsewhere. Keep it on localhost unless you know why. |
+| `KEELX_PORT` | port 8000 is free. | 8000 is taken. With plain `uvicorn`, pass the same `--port` too, because sessions reach their Alarm MCP endpoint on this port. |
+
+On Linux and macOS, set a variable for one run with `KEELX_PORT=8001 uv run keelx`, or for the whole terminal with `export KEELX_PORT=8001`. On Windows PowerShell, use `$env:KEELX_PORT = "8001"`.
+
 ## Running keelx
 
 keelx is a Python 3.12 project managed with [uv](https://docs.astral.sh/uv/). Start it yourself, on any OS:
@@ -119,7 +178,7 @@ keelx sends **no metrics**, and has Claude Code send none either: a session's nu
 - **Traces (Tempo).** A Wake is a `keelx.wake` span, from when its oldest Nudge or Firing arrived to the end of its session, around a `keelx.session` span for the run; the Wake span carries `nudges` and `firings`. A Dream is a `keelx.session` span alone. Claude Code's own spans (`claude_code.interaction`, `claude_code.llm_request`, `claude_code.tool`, beta) join the same trace under `keelx.session`.
 - **Events (Loki).** Claude Code's events: prompts, API requests (with tokens and cost), tool decisions and results.
 
-Every span and event carries `trader_id` and `session_id`: keelx's spans as span attributes, Claude Code's spans and events as resource attributes (in TraceQL, `.session_id` matches both). Each `keelx.session` span also carries `kind` (`wake` or `dream`), `outcome`, and the session totals as attributes: `input_tokens`, `output_tokens`, `cache_write_tokens`, `cache_read_tokens`, `turns`, `tool_calls`, `skills`, and `trades` when the Broker could tell. A session's duration is its span's duration. A failed or timed-out session's span has error status.
+Every span and event carries `trader_id` and `session_id` (Claude Code's also as resource attributes), so `{ span.session_id = "<session id>" }` finds keelx's and Claude Code's spans alike. Each `keelx.session` span also carries `kind` (`wake` or `dream`), `outcome`, and the session totals as attributes: `input_tokens`, `output_tokens`, `cache_write_tokens`, `cache_read_tokens`, `turns`, `tool_calls`, `skills`, and `trades` when the Broker could tell. A session's duration is its span's duration. A failed or timed-out session's span has error status.
 
 Find sessions in Tempo with TraceQL:
 
