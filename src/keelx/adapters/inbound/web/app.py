@@ -26,6 +26,8 @@ from keelx.adapters.inbound.web.alarm_mcp import alarm_mcp_route, build_alarm_mc
 from keelx.adapters.outbound.alpaca_broker import AlpacaBroker
 from keelx.adapters.outbound.alpaca_market_data import AlpacaMarketData
 from keelx.adapters.outbound.claude_code_harness import ClaudeCodeHarness
+from keelx.adapters.outbound.no_telemetry import NoTelemetry
+from keelx.adapters.outbound.otel_telemetry import OtelTelemetry
 from keelx.adapters.outbound.system_clock import SystemClock
 from keelx.config.settings import Settings
 from keelx.config.workers import ensure_single_worker
@@ -44,12 +46,15 @@ logger = logging.getLogger("keelx")
 
 
 def build_production_core() -> Core:
+    settings = Settings.from_env()
+    endpoint = settings.telemetry_endpoint
     return build_core(
-        Settings.from_env(),
+        settings,
         clock=SystemClock(),
-        harness=ClaudeCodeHarness(),
+        harness=ClaudeCodeHarness(telemetry_endpoint=endpoint),
         broker=AlpacaBroker(),
         market_data=AlpacaMarketData(),
+        telemetry=OtelTelemetry.to_endpoint(endpoint) if endpoint else NoTelemetry(),
     )
 
 
@@ -97,6 +102,38 @@ class DreamAccepted(BaseModel):
     id: str
 
 
+class SessionTotalsView(BaseModel):
+    """What a finished session used and did. `trades` is null if the Broker
+    could not tell."""
+
+    duration_seconds: float
+    input_tokens: int
+    output_tokens: int
+    cache_write_tokens: int
+    cache_read_tokens: int
+    turns: int
+    tool_calls: int
+    skills: list[str]
+    trades: int | None
+
+    @classmethod
+    def of(cls, session: Session) -> SessionTotalsView | None:
+        totals, duration = session.totals, session.duration
+        if totals is None or duration is None:
+            return None
+        return cls(
+            duration_seconds=duration.total_seconds(),
+            input_tokens=totals.input_tokens,
+            output_tokens=totals.output_tokens,
+            cache_write_tokens=totals.cache_write_tokens,
+            cache_read_tokens=totals.cache_read_tokens,
+            turns=totals.turns,
+            tool_calls=totals.tool_calls,
+            skills=list(totals.skills),
+            trades=totals.trades,
+        )
+
+
 class SessionView(BaseModel):
     id: str
     trader_id: str
@@ -109,6 +146,8 @@ class SessionView(BaseModel):
     ended_at: datetime | None
     nudge_ids: list[str]
     firing_ids: list[str]
+    # Null until the session finishes, and for one cut off by a server stop.
+    totals: SessionTotalsView | None
 
     @classmethod
     def of(cls, session: Session) -> SessionView:
@@ -124,6 +163,7 @@ class SessionView(BaseModel):
             ended_at=session.ended_at,
             nudge_ids=list(session.nudge_ids),
             firing_ids=list(session.firing_ids),
+            totals=SessionTotalsView.of(session),
         )
 
 
@@ -206,6 +246,7 @@ def create_app(core_factory: Callable[[], Core] = build_production_core) -> Fast
                 core.scheduler.stop()
         finally:
             core.runner.stop()
+            core.telemetry.shutdown()  # Sends what is still buffered.
 
     app = FastAPI(title="keelx", lifespan=lifespan)
     app.router.routes.append(alarm_mcp_route(alarm_mcp_manager))

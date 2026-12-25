@@ -76,3 +76,27 @@ def test_a_stream_cut_off_before_its_result_has_no_final_reply() -> None:
     assert result is None
     assert transcript.final_reply is None
     assert len(transcript.events) == 2
+
+
+def test_a_skill_tool_call_names_the_skill_it_loaded() -> None:
+    stdout = json.dumps(
+        {
+            "type": "assistant",
+            "message": {
+                "content": [
+                    {"type": "tool_use", "id": "toolu_1", "name": "Skill",
+                     "input": {"skill": "breakout-scan"}},
+                    {"type": "tool_use", "id": "toolu_2", "name": "Read",
+                     "input": {"file_path": "SKILL.md"}},
+                ]
+            },
+        }
+    )
+
+    transcript, _ = parse_stream_json("Wake input", stdout)
+
+    assert transcript.events == (
+        ToolCall("toolu_1", "Skill", {"skill": "breakout-scan"}, skill="breakout-scan"),
+        ToolCall("toolu_2", "Read", {"file_path": "SKILL.md"}),
+    )
+    assert transcript.skills == ("breakout-scan",)

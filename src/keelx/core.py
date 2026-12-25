@@ -10,10 +10,19 @@ import logging
 from dataclasses import dataclass
 
 from keelx.adapters.outbound.file_secrets import FileSecretStore
+from keelx.adapters.outbound.no_telemetry import NoTelemetry
 from keelx.adapters.outbound.sqlite_store import SqliteStore
 from keelx.config.settings import Settings
 from keelx.domain.alarm import Firing
-from keelx.domain.ports import Broker, Clock, Harness, MarketData, SecretStore, Store
+from keelx.domain.ports import (
+    Broker,
+    Clock,
+    Harness,
+    MarketData,
+    SecretStore,
+    Store,
+    Telemetry,
+)
 from keelx.services.alarms import AlarmService
 from keelx.services.dream_session import DreamSessions
 from keelx.services.dreams import DreamService
@@ -43,6 +52,7 @@ class Core:
     watcher: Watcher
     runner: SessionRunner
     transcripts: TranscriptFiles
+    telemetry: Telemetry
 
     def catch_up(self) -> list[Firing]:
         """Fire what came due while keelx was stopped: overdue time Alarms with
@@ -70,7 +80,9 @@ def build_core(
     harness: Harness,
     broker: Broker,
     market_data: MarketData,
+    telemetry: Telemetry | None = None,
 ) -> Core:
+    telemetry = telemetry or NoTelemetry()
     for folder in (settings.data_dir, settings.traders_dir, settings.secrets_dir, settings.logs_dir,
                    settings.backups_dir):
         folder.mkdir(parents=True, exist_ok=True)
@@ -96,6 +108,7 @@ def build_core(
             transcripts=transcripts,
             backups_dir=settings.backups_dir,
         ),
+        telemetry=telemetry,
         server_url=settings.server_url,
         max_concurrent_sessions=settings.max_concurrent_sessions,
     )
@@ -123,4 +136,5 @@ def build_core(
         ),
         runner=runner,
         transcripts=transcripts,
+        telemetry=telemetry,
     )

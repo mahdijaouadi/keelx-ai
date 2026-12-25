@@ -4,6 +4,10 @@ The session runs with the Trader's folder as its working directory, receives
 the input message on stdin, and streams structured JSON events on stdout.
 Those events are the raw output; they are also converted into the keelx
 transcript format.
+
+With a telemetry endpoint, Claude Code's own OpenTelemetry export (events
+and beta traces, no metrics) goes there too, tagged with the session's `trader_id`
+and `session_id`, and its spans join the trace of the keelx session span.
 """
 
 from __future__ import annotations
@@ -18,13 +22,16 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from opentelemetry import propagate
+
 from keelx.domain.harness import HarnessRequest, HarnessResult
 from keelx.domain.transcript import Event, Message, ToolCall, ToolResult, Transcript, Usage
 
 
 class ClaudeCodeHarness:
-    def __init__(self, executable: str = "claude") -> None:
+    def __init__(self, executable: str = "claude", *, telemetry_endpoint: str | None = None) -> None:
         self._executable = executable
+        self._telemetry_endpoint = telemetry_endpoint
 
     def run(self, request: HarnessRequest) -> HarnessResult:
         executable = shutil.which(self._executable)  # finds claude.cmd on Windows too
@@ -69,7 +76,11 @@ class ClaudeCodeHarness:
             process = subprocess.Popen(
                 command,
                 cwd=request.working_dir,
-                env={**os.environ, **request.env},
+                env={
+                    **os.environ,
+                    **telemetry_env(request, self._telemetry_endpoint),
+                    **request.env,
+                },
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -116,6 +127,34 @@ class ClaudeCodeHarness:
 
 
 _GRACE_SECONDS = 10
+SKILL_TOOL = "Skill"
+
+
+def telemetry_env(request: HarnessRequest, endpoint: str | None) -> dict[str, str]:
+    """The environment that has Claude Code send its own events and traces,
+    and no metrics, to `endpoint` over OTLP/HTTP, tagged with the session's
+    IDs, as a child of the span current on this thread. Empty without an
+    endpoint."""
+    if endpoint is None:
+        return {}
+    env = {
+        "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+        "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",  # its traces are beta
+        "OTEL_METRICS_EXPORTER": "none",  # session totals are on the keelx.session span
+        "OTEL_LOGS_EXPORTER": "otlp",
+        "OTEL_TRACES_EXPORTER": "otlp",
+        "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+        "OTEL_EXPORTER_OTLP_ENDPOINT": endpoint,
+        # Trader and session IDs are plain ASCII with no ",", "=" or spaces.
+        "OTEL_RESOURCE_ATTRIBUTES": (
+            f"trader_id={request.trader_id},session_id={request.session_id}"
+        ),
+    }
+    carrier: dict[str, str] = {}
+    propagate.inject(carrier)  # traceparent and tracestate of the current span
+    for header, value in carrier.items():
+        env[header.upper()] = value
+    return env
 
 
 def _write_private_json(data: dict[str, Any]) -> Path:
@@ -194,7 +233,9 @@ def _convert_block(role: str, block: dict[str, Any]) -> list[Event]:
     if kind == "text":
         return [Message("assistant" if role == "assistant" else "user", block.get("text", ""))]
     if kind == "tool_use":
-        return [ToolCall(block.get("id", ""), block.get("name", ""), block.get("input", {}))]
+        name = block.get("name", "")
+        arguments = block.get("input", {})
+        return [ToolCall(block.get("id", ""), name, arguments, skill=_skill_of(name, arguments))]
     if kind == "tool_result":
         content = block.get("content", "")
         if isinstance(content, list):
@@ -203,3 +244,11 @@ def _convert_block(role: str, block: dict[str, Any]) -> list[Event]:
             )
         return [ToolResult(block.get("tool_use_id", ""), str(content), bool(block.get("is_error")))]
     return []
+
+
+def _skill_of(tool: str, arguments: Any) -> str | None:
+    """The skill a tool call loaded: Claude Code loads one with its Skill tool."""
+    if tool != SKILL_TOOL or not isinstance(arguments, dict):
+        return None
+    skill = arguments.get("skill") or arguments.get("command")  # older versions said command
+    return skill if isinstance(skill, str) and skill else None

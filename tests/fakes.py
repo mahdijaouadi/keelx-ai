@@ -154,6 +154,7 @@ class ScriptedSession:
     raises: Exception | None = None
     during: Callable[[HarnessRequest], None] | None = None
     events: tuple[Event, ...] | None = None
+    usage: Usage = field(default_factory=lambda: Usage(input_tokens=100, output_tokens=20))
 
 
 @dataclass
@@ -179,11 +180,16 @@ class FakeHarness:
         raises: Exception | None = None,
         during: Callable[[HarnessRequest], None] | None = None,
         events: tuple[Event, ...] | None = None,
+        usage: Usage | None = None,
     ) -> None:
         """Queue the outcome of the next unscripted session. `during` runs while
         the session is running, to act like the outside world meanwhile.
-        `events` replaces the transcript's default single reply message."""
-        self.scripted.append(ScriptedSession(reply, outcome, error, raises, during, events))
+        `events` replaces the transcript's default single reply message, and
+        `usage` its default usage of 100 input and 20 output tokens."""
+        script = ScriptedSession(reply, outcome, error, raises, during, events)
+        if usage is not None:
+            script.usage = usage
+        self.scripted.append(script)
 
     def run(self, request: HarnessRequest) -> HarnessResult:
         trader = request.trader_id
@@ -214,7 +220,7 @@ class FakeHarness:
                 input=request.input_message,
                 events=events,
                 final_reply=script.reply,
-                usage=Usage(input_tokens=100, output_tokens=20),
+                usage=script.usage,
             ),
             raw_output=f"fake raw output of session {request.session_id}",
             error=script.error,
