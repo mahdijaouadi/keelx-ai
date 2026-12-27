@@ -18,6 +18,8 @@ class Settings:
     max_concurrent_sessions: int = 2
     bind_address: str = "127.0.0.1"
     port: int = 8000
+    # Wakes may use every tool their harness has, with nobody asked to approve.
+    full_access: bool = False
 
     @property
     def traders_dir(self) -> Path:
@@ -69,7 +71,16 @@ class Settings:
             ),
             bind_address=get("BIND_ADDRESS") or "127.0.0.1",
             port=_positive_int("PORT", get("PORT"), 8000),
+            full_access=_flag("FULL_ACCESS", get("FULL_ACCESS")),
         )
+
+
+def _flag(name: str, raw: str | None) -> bool:
+    if raw is None or raw.lower() in ("0", "false"):
+        return False
+    if raw.lower() in ("1", "true"):
+        return True
+    raise ValueError(f"{ENV_PREFIX}{name} must be 1, true, 0 or false, got {raw!r}")
 
 
 def _positive_int(name: str, raw: str | None, default: int) -> int:

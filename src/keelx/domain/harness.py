@@ -24,6 +24,8 @@ class HarnessRequest:
     mcp_servers: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
     # Folders outside its working directory the session may read.
     readable_dirs: tuple[Path, ...] = ()
+    # Whether the session may use every tool its harness has, without approval.
+    full_access: bool = False
     # Extra environment variables for the session.
     env: dict[str, str] = field(default_factory=dict, repr=False)
 

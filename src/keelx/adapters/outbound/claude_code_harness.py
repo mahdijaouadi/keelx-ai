@@ -70,8 +70,7 @@ class ClaudeCodeHarness:
                     if request.readable_dirs
                     else []
                 ),
-                # The Trader keeps its memory by editing files in its own folder.
-                "--permission-mode", "acceptEdits",
+                "--permission-mode", permission_mode(request),
             ]
             process = subprocess.Popen(
                 command,
@@ -128,6 +127,12 @@ class ClaudeCodeHarness:
 
 _GRACE_SECONDS = 10
 SKILL_TOOL = "Skill"
+
+
+def permission_mode(request: HarnessRequest) -> str:
+    """With full access, no tool call needs approval. Otherwise file edits are
+    still accepted: the Trader keeps its memory by editing files in its own folder."""
+    return "bypassPermissions" if request.full_access else "acceptEdits"
 
 
 def telemetry_env(request: HarnessRequest, endpoint: str | None) -> dict[str, str]:

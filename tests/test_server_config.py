@@ -16,6 +16,7 @@ def test_settings_defaults() -> None:
     assert settings.telemetry_endpoint is None
     assert settings.max_concurrent_sessions == 2
     assert settings.bind_address == "127.0.0.1"
+    assert settings.full_access is False
 
 
 def test_settings_come_from_environment_variables() -> None:
@@ -40,6 +41,18 @@ def test_settings_come_from_environment_variables() -> None:
 def test_an_invalid_concurrency_limit_is_refused(raw: str) -> None:
     with pytest.raises(ValueError, match="KEELX_MAX_CONCURRENT_SESSIONS"):
         Settings.from_env({"KEELX_MAX_CONCURRENT_SESSIONS": raw})
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"), [("1", True), ("true", True), ("0", False), ("False", False), ("", False)]
+)
+def test_full_access_is_switched_on_and_off(raw: str, expected: bool) -> None:
+    assert Settings.from_env({"KEELX_FULL_ACCESS": raw}).full_access is expected
+
+
+def test_an_unclear_full_access_value_is_refused() -> None:
+    with pytest.raises(ValueError, match="KEELX_FULL_ACCESS"):
+        Settings.from_env({"KEELX_FULL_ACCESS": "yes please"})
 
 
 @pytest.mark.parametrize(

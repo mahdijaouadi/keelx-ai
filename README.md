@@ -40,7 +40,9 @@ Edit the Trader's persona and settings as files in `~/.keelx/traders/swing/`.
 
 ```sh
 docker compose up -d                                     # GRAFANA_PORT=3001 docker compose up -d if port 3000 is taken
-KEELX_TELEMETRY_ENDPOINT=http://127.0.0.1:4318 uv run keelx  # restart keelx with telemetry on
+export KEELX_TELEMETRY_ENDPOINT=http://127.0.0.1:4318
+export KEELX_FULL_ACCESS=1
+uv run keelx  # restart keelx with telemetry on
 ```
 
 Send another Nudge, then in Grafana (http://127.0.0.1:3000, admin/admin) open Explore, pick Tempo and run the TraceQL query `{ span.session_id = "<session id>" }`. See [Telemetry with the otel-lgtm stack](#telemetry-with-the-otel-lgtm-stack).
@@ -57,6 +59,7 @@ Every setting has a working default, so a first run needs none of them. keelx re
 | `KEELX_MAX_CONCURRENT_SESSIONS` | 2 sessions at once, across all Traders, is fine. | you run many Traders and want more sessions in parallel, or 1 to save on Claude usage. |
 | `KEELX_BIND_ADDRESS` | keelx is only used from this machine, which is the safe choice because there is no authentication. | you really mean to listen elsewhere. Keep it on localhost unless you know why. |
 | `KEELX_PORT` | port 8000 is free. | 8000 is taken. With plain `uvicorn`, pass the same `--port` too, because sessions reach their Alarm MCP endpoint on this port. |
+| `KEELX_FULL_ACCESS` | Traders only need their Alpaca and Alarm tools and their own files. Anything else that needs approval, such as running Python or searching the web, is refused. | you want every Trader's Wakes to run any command and use the web: `1`. They then run unattended as your user and can reach everything you can, including your SSH keys, cloud logins and every Trader's Alpaca keys, while reading web pages that may try to steer them. |
 
 On Linux and macOS, set a variable for one run with `KEELX_PORT=8001 uv run keelx`, or for the whole terminal with `export KEELX_PORT=8001`. On Windows PowerShell, use `$env:KEELX_PORT = "8001"`.
 
@@ -91,6 +94,7 @@ Settings come from environment variables:
 | `KEELX_MAX_CONCURRENT_SESSIONS` | `2` | Sessions running at once, across all Traders |
 | `KEELX_BIND_ADDRESS` | `127.0.0.1` | Used by `uv run keelx`; with plain `uvicorn`, pass `--host` too |
 | `KEELX_PORT` | `8000` | Used by `uv run keelx`; with plain `uvicorn`, pass the same `--port` |
+| `KEELX_FULL_ACCESS` | `0` | `1` lets every Trader's Wakes use any tool without approval, as the user running keelx; Dreams stay restricted |
 
 v1 has no authentication: keep the bind address on localhost. Sessions reach their Alarm MCP endpoint at `http://<bind address>:<port>` (loopback for `0.0.0.0`), so when you start plain `uvicorn` with another `--host` or `--port`, set `KEELX_BIND_ADDRESS` and `KEELX_PORT` to match.
 

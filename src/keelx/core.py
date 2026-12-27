@@ -111,6 +111,7 @@ def build_core(
         telemetry=telemetry,
         server_url=settings.server_url,
         max_concurrent_sessions=settings.max_concurrent_sessions,
+        full_access=settings.full_access,
     )
     scheduler = Scheduler(store=store, clock=clock, runner=runner)
     return Core(

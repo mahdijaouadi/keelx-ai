@@ -86,6 +86,7 @@ class SessionRunner:
         telemetry: Telemetry,
         server_url: str,
         max_concurrent_sessions: int,
+        full_access: bool = False,
     ) -> None:
         self._store = store
         self._harness = harness
@@ -98,6 +99,7 @@ class SessionRunner:
         self._telemetry = telemetry
         self._server_url = server_url.rstrip("/")
         self._max_concurrent_sessions = max_concurrent_sessions
+        self._full_access = full_access  # Wakes only: a Dream never gets it.
         # Slots taken by sessions this runner started, guarded by the claim lock.
         # Counted here rather than from stored sessions, so a session whose end
         # could not be recorded still frees its slot.
@@ -346,6 +348,7 @@ class SessionRunner:
             ),
             timeout=load_trader_config(folder).session_timeout,
             mcp_servers=self._mcp_servers(session, credentials),
+            full_access=self._full_access,
         )
 
     def _mcp_servers(
