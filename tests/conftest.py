@@ -62,7 +62,11 @@ def world(tmp_path: Path) -> World:
         spans=spans,
         telemetry=telemetry,
         core=build_core(
-            settings, clock=clock, harness=harness, broker=broker, market_data=market_data,
+            settings,
+            clock=clock,
+            harness=harness,
+            broker=broker,
+            market_data=market_data,
             telemetry=telemetry,
         ),
     )

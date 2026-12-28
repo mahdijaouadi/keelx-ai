@@ -50,9 +50,7 @@ class AlpacaBroker:
         ]
         return sorted(positions, key=lambda p: p.symbol)
 
-    def orders(
-        self, credentials: AlpacaCredentials, start: datetime, end: datetime
-    ) -> list[Order]:
+    def orders(self, credentials: AlpacaCredentials, start: datetime, end: datetime) -> list[Order]:
         """Alpaca filters on submission time, with exclusive bounds, while this
         port asks for creation time: ask for a wider window, then keep the
         orders created within [start, end)."""

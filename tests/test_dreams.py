@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from decimal import Decimal
-
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
@@ -142,8 +141,14 @@ def test_a_dream_cut_off_by_a_server_stop_gets_its_wiki_restored_at_the_next_sta
 
 def order(order_id: str, symbol: str, world: World, **fields: object) -> Order:
     return Order(
-        id=order_id, symbol=symbol, side="buy", type="limit", status="filled",
-        created_at=world.clock.now(), qty=Decimal(10), **fields,  # type: ignore[arg-type]
+        id=order_id,
+        symbol=symbol,
+        side="buy",
+        type="limit",
+        status="filled",
+        created_at=world.clock.now(),
+        qty=Decimal(10),
+        **fields,  # type: ignore[arg-type]
     )
 
 
@@ -158,8 +163,14 @@ def test_a_dream_gets_the_transcripts_and_trades_since_the_last_dream(world: Wor
 
     world.clock.advance(timedelta(hours=1))
     new_orders = [
-        order("o-new", "NVDA", world, filled_qty=Decimal(10), filled_avg_price=Decimal("130.5"),
-              limit_price=Decimal("131")),
+        order(
+            "o-new",
+            "NVDA",
+            world,
+            filled_qty=Decimal(10),
+            filled_avg_price=Decimal("130.5"),
+            limit_price=Decimal("131"),
+        ),
     ]
     world.broker.script("K", orders=old_orders + new_orders)
     world.core.nudges.nudge("swing", "After the first Dream")
@@ -196,7 +207,7 @@ def test_a_dream_goes_on_when_the_broker_is_unreachable(world: World) -> None:
     assert "Unavailable: the broker could not be reached" in world.harness.requests[0].input_message
 
 
-SUNDAY_DREAM = datetime(2026, 1, 11, 23, 0, tzinfo=timezone.utc)  # 18:00 in New York
+SUNDAY_DREAM = datetime(2026, 1, 11, 23, 0, tzinfo=UTC)  # 18:00 in New York
 
 
 def test_the_weekly_dream_is_queued_at_its_time_when_there_are_new_salient_entries(
@@ -241,14 +252,15 @@ def test_the_weekly_dream_follows_the_day_and_time_in_trader_toml(world: World) 
     make_trader(world)
     toml = world.core.traders.folder_of("swing") / "trader.toml"
     toml.write_text(
-        toml.read_text(encoding="utf-8").replace('day = "sunday"', 'day = "wednesday"')
+        toml.read_text(encoding="utf-8")
+        .replace('day = "sunday"', 'day = "wednesday"')
         .replace('time = "18:00"', 'time = "06:30"'),
         encoding="utf-8",
     )
     append_salient(world, "\n## 2026-01-05\nA lesson.\n")
 
     # Wednesday 2026-01-07 06:30 in New York is 11:30 UTC.
-    world.clock.advance(datetime(2026, 1, 7, 11, 29, tzinfo=timezone.utc) - world.clock.now())
+    world.clock.advance(datetime(2026, 1, 7, 11, 29, tzinfo=UTC) - world.clock.now())
     assert world.core.dreams.queue_due() == []
     world.clock.advance(timedelta(minutes=1))
     assert len(world.core.dreams.queue_due()) == 1

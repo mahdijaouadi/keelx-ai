@@ -2,10 +2,24 @@
 name = "keelx"
 version = "0.1.0"
 description = "A portable web server that runs autonomous AI Traders"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [
     { name = "mahdi", email = "jaouadi.mahdi1@gmail.com" }
 ]
 requires-python = ">=3.12"
+keywords = ["ai-agents", "alpaca", "claude-code", "mcp", "paper-trading", "trading"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: FastAPI",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Office/Business :: Financial :: Investment",
+    "Typing :: Typed",
+]
 dependencies = [
     "fastapi>=0.168.3",
     "mcp>=2.4.0",
@@ -15,6 +29,11 @@ dependencies = [
     "tzdata>=2026.6 ; sys_platform == 'win32'",
     "uvicorn[standard]>=0.58.0",
 ]
+
+[project.urls]
+Repository = "https://github.com/mahdijaouadi/keelx-ai"
+Documentation = "https://github.com/mahdijaouadi/keelx-ai/tree/main/docs"
+Issues = "https://github.com/mahdijaouadi/keelx-ai/issues"
 
 [project.scripts]
 keelx = "keelx.__main__:main"
@@ -28,6 +47,7 @@ dev = [
     "httpx2>=2.18.1",
     "mypy>=2.5.0",
     "pytest>=9.2.0",
+    "ruff>=0.17.8",
 ]
 
 [tool.pytest.ini_options]
@@ -36,3 +56,9 @@ testpaths = ["tests"]
 [tool.mypy]
 strict = true
 files = ["src", "tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

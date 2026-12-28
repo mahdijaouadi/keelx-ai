@@ -29,7 +29,9 @@ from keelx.domain.transcript import Event, Message, ToolCall, ToolResult, Transc
 
 
 class ClaudeCodeHarness:
-    def __init__(self, executable: str = "claude", *, telemetry_endpoint: str | None = None) -> None:
+    def __init__(
+        self, executable: str = "claude", *, telemetry_endpoint: str | None = None
+    ) -> None:
         self._executable = executable
         self._telemetry_endpoint = telemetry_endpoint
 
@@ -48,13 +50,16 @@ class ClaudeCodeHarness:
             command = [
                 executable,
                 "--print",
-                "--output-format", "stream-json",
+                "--output-format",
+                "stream-json",
                 "--verbose",
                 "--no-session-persistence",
                 # Only this session's MCP servers, and none of the operator's own settings.
                 "--strict-mcp-config",
-                "--mcp-config", str(mcp_config),
-                "--setting-sources", "project,local",
+                "--mcp-config",
+                str(mcp_config),
+                "--setting-sources",
+                "project,local",
                 # Headless, a tool call needing permission is refused: allow every
                 # tool of the MCP servers this session was given. Kept before
                 # another option, which ends the flag's list of values.
@@ -70,7 +75,8 @@ class ClaudeCodeHarness:
                     if request.readable_dirs
                     else []
                 ),
-                "--permission-mode", permission_mode(request),
+                "--permission-mode",
+                permission_mode(request),
             ]
             process = subprocess.Popen(
                 command,
@@ -181,7 +187,9 @@ def _kill_process_group(process: subprocess.Popen[str]) -> None:
         # claude is often claude.cmd: kill the whole tree, not just cmd.exe.
         subprocess.run(
             ["taskkill", "/F", "/T", "/PID", str(process.pid)],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
         )
     else:
         try:
@@ -244,9 +252,7 @@ def _convert_block(role: str, block: dict[str, Any]) -> list[Event]:
     if kind == "tool_result":
         content = block.get("content", "")
         if isinstance(content, list):
-            content = "\n".join(
-                part.get("text", "") for part in content if isinstance(part, dict)
-            )
+            content = "\n".join(part.get("text", "") for part in content if isinstance(part, dict))
         return [ToolResult(block.get("tool_use_id", ""), str(content), bool(block.get("is_error")))]
     return []
 

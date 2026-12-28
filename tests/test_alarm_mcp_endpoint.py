@@ -68,12 +68,27 @@ def test_a_trader_sets_lists_and_cancels_alarms_through_its_endpoint_during_a_se
 
     def use_alarm_tools(request: HarnessRequest) -> None:
         url = request.mcp_servers["keelx"]["url"]
-        keep = structured(call_tool(client, url, "set_time_alarm", {
-            "fire_at": "2026-01-05T10:00:00-05:00", "note": "Check the open",
-        }))
-        drop = structured(call_tool(client, url, "set_time_alarm", {
-            "fire_at": "2026-01-05T16:00:00Z",
-        }))
+        keep = structured(
+            call_tool(
+                client,
+                url,
+                "set_time_alarm",
+                {
+                    "fire_at": "2026-01-05T10:00:00-05:00",
+                    "note": "Check the open",
+                },
+            )
+        )
+        drop = structured(
+            call_tool(
+                client,
+                url,
+                "set_time_alarm",
+                {
+                    "fire_at": "2026-01-05T16:00:00Z",
+                },
+            )
+        )
         calls["listed"] = structured(call_tool(client, url, "list_alarms"))
         calls["cancel"] = call_tool(client, url, "cancel_alarm", {"alarm_id": drop["id"]})
         calls["keep"], calls["drop"] = keep, drop
@@ -101,9 +116,16 @@ def test_one_traders_endpoint_never_exposes_or_changes_another_traders_alarms(
     world: World, client: TestClient
 ) -> None:
     swing, intraday = "/traders/swing/mcp", "/traders/intraday/mcp"
-    alarm = structured(call_tool(client, swing, "set_time_alarm", {
-        "fire_at": "2026-01-05T15:00:00Z",
-    }))
+    alarm = structured(
+        call_tool(
+            client,
+            swing,
+            "set_time_alarm",
+            {
+                "fire_at": "2026-01-05T15:00:00Z",
+            },
+        )
+    )
 
     assert structured(call_tool(client, intraday, "list_alarms")) == []
     refused = call_tool(client, intraday, "cancel_alarm", {"alarm_id": alarm["id"]})
@@ -134,16 +156,32 @@ def test_the_endpoint_refuses_requests_for_a_non_loopback_host(client: TestClien
 
 
 def test_the_api_lists_and_cancels_a_traders_alarms(world: World, client: TestClient) -> None:
-    first = structured(call_tool(client, "/traders/swing/mcp", "set_time_alarm", {
-        "fire_at": "2026-01-05T15:00:00Z", "note": "First",
-    }))
-    second = structured(call_tool(client, "/traders/swing/mcp", "set_time_alarm", {
-        "fire_at": "2026-01-05T16:00:00Z",
-    }))
+    first = structured(
+        call_tool(
+            client,
+            "/traders/swing/mcp",
+            "set_time_alarm",
+            {
+                "fire_at": "2026-01-05T15:00:00Z",
+                "note": "First",
+            },
+        )
+    )
+    second = structured(
+        call_tool(
+            client,
+            "/traders/swing/mcp",
+            "set_time_alarm",
+            {
+                "fire_at": "2026-01-05T16:00:00Z",
+            },
+        )
+    )
 
     listed = client.get("/traders/swing/alarms").json()
     assert [(a["id"], a["status"], a["note"]) for a in listed] == [
-        (first["id"], "active", "First"), (second["id"], "active", None),
+        (first["id"], "active", "First"),
+        (second["id"], "active", None),
     ]
     assert client.get("/traders/intraday/alarms").json() == []
 
@@ -177,11 +215,24 @@ def test_a_trader_sets_a_price_alarm_through_its_endpoint_and_is_woken_by_the_cr
     world: World, client: TestClient
 ) -> None:
     url = "/traders/swing/mcp"
-    alarm = structured(call_tool(client, url, "set_price_alarm", {
-        "symbol": "nvda", "level": 135.5, "direction": "down", "note": "Buy the dip",
-    }))
+    alarm = structured(
+        call_tool(
+            client,
+            url,
+            "set_price_alarm",
+            {
+                "symbol": "nvda",
+                "level": 135.5,
+                "direction": "down",
+                "note": "Buy the dip",
+            },
+        )
+    )
     assert (alarm["kind"], alarm["symbol"], alarm["level"], alarm["direction"]) == (
-        "price", "NVDA", "135.5", "down",
+        "price",
+        "NVDA",
+        "135.5",
+        "down",
     )
     assert [a["id"] for a in structured(call_tool(client, url, "list_alarms"))] == [alarm["id"]]
     assert client.get("/traders/intraday/alarms").json() == []

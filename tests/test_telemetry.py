@@ -5,7 +5,7 @@ exporter."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from opentelemetry.sdk.trace import ReadableSpan
@@ -47,8 +47,15 @@ def run_one_wake(world: World) -> str:
     world.broker.script(
         "K",
         orders=[
-            Order(id="o1", symbol="AAPL", side="buy", type="market", status="filled",
-                  created_at=nudged_at + timedelta(minutes=4), qty=Decimal(1))
+            Order(
+                id="o1",
+                symbol="AAPL",
+                side="buy",
+                type="market",
+                status="filled",
+                created_at=nudged_at + timedelta(minutes=4),
+                qty=Decimal(1),
+            )
         ],
     )
 
@@ -70,7 +77,7 @@ def run_one_wake(world: World) -> str:
 
 def test_a_wake_is_traced_as_a_wake_span_around_its_session_span(world: World) -> None:
     session_id = run_one_wake(world)
-    nudged_at = datetime(2026, 1, 5, 14, 30, tzinfo=timezone.utc)
+    nudged_at = datetime(2026, 1, 5, 14, 30, tzinfo=UTC)
 
     [wake] = spans_named(world, "keelx.wake")
     [session] = spans_named(world, "keelx.session")
@@ -89,10 +96,21 @@ def test_a_wake_is_traced_as_a_wake_span_around_its_session_span(world: World) -
     assert wake.attributes["nudges"] == 1
     assert wake.attributes["firings"] == 0
     assert session.attributes is not None
-    assert {k: session.attributes[k] for k in (
-        "kind", "outcome", "input_tokens", "output_tokens", "cache_write_tokens",
-        "cache_read_tokens", "turns", "tool_calls", "skills", "trades",
-    )} == {
+    assert {
+        k: session.attributes[k]
+        for k in (
+            "kind",
+            "outcome",
+            "input_tokens",
+            "output_tokens",
+            "cache_write_tokens",
+            "cache_read_tokens",
+            "turns",
+            "tool_calls",
+            "skills",
+            "trades",
+        )
+    } == {
         "kind": "wake",
         "outcome": "succeeded",
         "input_tokens": 10,

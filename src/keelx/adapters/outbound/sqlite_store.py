@@ -6,14 +6,14 @@ import json
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, closing, contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import cast
 
+from keelx.domain.alarm import Alarm, Firing, PriceDirection, PriceLevel
 from keelx.domain.dream import DreamState
 from keelx.domain.trader import Trader, TraderAlreadyExists
-from keelx.domain.alarm import Alarm, Firing, PriceDirection, PriceLevel
 from keelx.domain.wake import Nudge, Session, SessionTotals, WakeBatch
 
 Connect = Callable[[], AbstractContextManager[sqlite3.Connection]]
@@ -142,7 +142,7 @@ def sqlite_path_from_url(url: str) -> Path:
     prefix = "sqlite:///"
     if not url.startswith(prefix) or len(url) == len(prefix):
         raise ValueError(f"Unsupported database URL {url!r}: expected sqlite:///<path>")
-    return Path(url[len(prefix):])
+    return Path(url[len(prefix) :])
 
 
 class SqliteStore:
@@ -208,9 +208,7 @@ class SqliteTraderRepository:
 
 def _to_trader(row: tuple[str, str, int]) -> Trader:
     trader_id, created_at, paused = row
-    return Trader(
-        id=trader_id, created_at=datetime.fromisoformat(created_at), paused=bool(paused)
-    )
+    return Trader(id=trader_id, created_at=datetime.fromisoformat(created_at), paused=bool(paused))
 
 
 class SqliteNudgeRepository:
@@ -243,8 +241,13 @@ class SqliteAlarmRepository:
             db.execute(
                 f"INSERT INTO alarms ({_ALARM_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    alarm.id, alarm.trader_id, alarm.kind, _utc_or_none(alarm.fire_at),
-                    alarm.note, alarm.status, _utc(alarm.created_at),
+                    alarm.id,
+                    alarm.trader_id,
+                    alarm.kind,
+                    _utc_or_none(alarm.fire_at),
+                    alarm.note,
+                    alarm.status,
+                    _utc(alarm.created_at),
                     price.symbol if price else None,
                     str(price.level) if price else None,
                     price.direction if price else None,
@@ -257,11 +260,14 @@ class SqliteAlarmRepository:
         return found[0] if found else None
 
     def list_active(self, trader_id: str) -> list[Alarm]:
-        return self._select(f"WHERE trader_id = ? AND status = 'active' {_ALARM_ORDER}", (trader_id,))
+        return self._select(
+            f"WHERE trader_id = ? AND status = 'active' {_ALARM_ORDER}", (trader_id,)
+        )
 
     def active_price_alarms(self, trader_id: str) -> list[Alarm]:
         return self._select(
-            "WHERE trader_id = ? AND status = 'active' AND kind = 'price' ORDER BY created_at, rowid",
+            "WHERE trader_id = ? AND status = 'active' AND kind = 'price' "
+            "ORDER BY created_at, rowid",
             (trader_id,),
         )
 
@@ -305,7 +311,8 @@ class SqliteAlarmRepository:
             if changed != 1:
                 return False
             db.execute(
-                "INSERT INTO firings (firing_id, trader_id, alarm_id, fired_at) VALUES (?, ?, ?, ?)",
+                "INSERT INTO firings (firing_id, trader_id, alarm_id, fired_at) "
+                "VALUES (?, ?, ?, ?)",
                 (firing.id, firing.trader_id, firing.alarm_id, _utc(firing.fired_at)),
             )
         return True
@@ -315,21 +322,38 @@ class SqliteAlarmRepository:
             rows = db.execute(f"SELECT {_ALARM_COLUMNS} FROM alarms {where}", params).fetchall()
         return [
             Alarm(
-                id=alarm_id, trader_id=trader_id, kind=kind,
+                id=alarm_id,
+                trader_id=trader_id,
+                kind=kind,
                 fire_at=_datetime_or_none(fire_at),
                 price=_price_level(symbol, level, direction),
                 checkpoint=_datetime_or_none(checkpoint),
-                note=note, status=status, created_at=datetime.fromisoformat(created_at),
+                note=note,
+                status=status,
+                created_at=datetime.fromisoformat(created_at),
             )
-            for (alarm_id, trader_id, kind, fire_at, note, status, created_at,
-                 symbol, level, direction, checkpoint) in rows
+            for (
+                alarm_id,
+                trader_id,
+                kind,
+                fire_at,
+                note,
+                status,
+                created_at,
+                symbol,
+                level,
+                direction,
+                checkpoint,
+            ) in rows
         ]
 
 
 def _price_level(symbol: str | None, level: str | None, direction: str | None) -> PriceLevel | None:
     if symbol is None or level is None or direction is None:
         return None
-    return PriceLevel(symbol=symbol, level=Decimal(level), direction=cast(PriceDirection, direction))
+    return PriceLevel(
+        symbol=symbol, level=Decimal(level), direction=cast(PriceDirection, direction)
+    )
 
 
 # Every Nudge and Firing no session has taken yet, with when it arrived.
@@ -358,7 +382,7 @@ class SqliteSessionRepository:
         # Nudge times are not stored normalized, so compare them as UTC datetimes.
         oldest: dict[str, datetime] = {}
         for trader_id, at in rows:
-            moment = datetime.fromisoformat(at).astimezone(timezone.utc)
+            moment = datetime.fromisoformat(at).astimezone(UTC)
             if trader_id not in oldest or moment < oldest[trader_id]:
                 oldest[trader_id] = moment
         return sorted(oldest, key=lambda trader_id: (oldest[trader_id], trader_id))
@@ -378,9 +402,15 @@ class SqliteSessionRepository:
                 "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS ("
                 "SELECT 1 FROM traders WHERE trader_id = ? AND paused = 0)",
                 (
-                    session.id, session.trader_id, session.kind, session.status,
-                    session.outcome, session.final_reply, session.error,
-                    session.started_at.isoformat(), _iso(session.ended_at),
+                    session.id,
+                    session.trader_id,
+                    session.kind,
+                    session.status,
+                    session.outcome,
+                    session.final_reply,
+                    session.error,
+                    session.started_at.isoformat(),
+                    _iso(session.ended_at),
                     session.trader_id,
                 ),
             )
@@ -408,16 +438,35 @@ class SqliteSessionRepository:
             ).fetchall()
         return WakeBatch(
             nudges=tuple(
-                Nudge(id=nudge_id, trader_id=trader_id, message=message,
-                      created_at=datetime.fromisoformat(created_at))
+                Nudge(
+                    id=nudge_id,
+                    trader_id=trader_id,
+                    message=message,
+                    created_at=datetime.fromisoformat(created_at),
+                )
                 for nudge_id, trader_id, message, created_at in nudges
             ),
             firings=tuple(
-                Firing(id=firing_id, trader_id=trader_id, alarm_id=alarm_id, kind=kind,
-                       fired_at=datetime.fromisoformat(fired_at), note=note,
-                       price=_price_level(symbol, level, direction))
-                for (firing_id, trader_id, alarm_id, kind, fired_at, note,
-                     symbol, level, direction) in firings
+                Firing(
+                    id=firing_id,
+                    trader_id=trader_id,
+                    alarm_id=alarm_id,
+                    kind=kind,
+                    fired_at=datetime.fromisoformat(fired_at),
+                    note=note,
+                    price=_price_level(symbol, level, direction),
+                )
+                for (
+                    firing_id,
+                    trader_id,
+                    alarm_id,
+                    kind,
+                    fired_at,
+                    note,
+                    symbol,
+                    level,
+                    direction,
+                ) in firings
             ),
         )
 
@@ -478,22 +527,45 @@ class SqliteSessionRepository:
                 ]
         return [
             Session(
-                id=session_id, trader_id=trader_id, kind=kind, status=status,
-                outcome=outcome, final_reply=final_reply, error=error,
+                id=session_id,
+                trader_id=trader_id,
+                kind=kind,
+                status=status,
+                outcome=outcome,
+                final_reply=final_reply,
+                error=error,
                 started_at=datetime.fromisoformat(started_at),
                 ended_at=datetime.fromisoformat(ended_at) if ended_at else None,
                 nudge_ids=tuple(nudges[session_id]),
                 firing_ids=tuple(firings[session_id]),
                 totals=_totals_of(totals),
             )
-            for (session_id, trader_id, kind, status, outcome, final_reply, error,
-                 started_at, ended_at, *totals) in rows
+            for (
+                session_id,
+                trader_id,
+                kind,
+                status,
+                outcome,
+                final_reply,
+                error,
+                started_at,
+                ended_at,
+                *totals,
+            ) in rows
         ]
 
 
 def _totals_of(row: list[object]) -> SessionTotals | None:
-    (input_tokens, output_tokens, cache_write_tokens, cache_read_tokens, turns, tool_calls,
-     skills, trades) = row
+    (
+        input_tokens,
+        output_tokens,
+        cache_write_tokens,
+        cache_read_tokens,
+        turns,
+        tool_calls,
+        skills,
+        trades,
+    ) = row
     if input_tokens is None:
         return None
     return SessionTotals(
@@ -512,9 +584,14 @@ def _totals_row(totals: SessionTotals | None) -> tuple[object, ...]:
     if totals is None:
         return (None,) * len(_TOTALS_COLUMN_TYPES)
     return (
-        totals.input_tokens, totals.output_tokens, totals.cache_write_tokens,
-        totals.cache_read_tokens, totals.turns, totals.tool_calls,
-        json.dumps(list(totals.skills)), totals.trades,
+        totals.input_tokens,
+        totals.output_tokens,
+        totals.cache_write_tokens,
+        totals.cache_read_tokens,
+        totals.turns,
+        totals.tool_calls,
+        json.dumps(list(totals.skills)),
+        totals.trades,
     )
 
 
@@ -524,8 +601,13 @@ def _finish(db: sqlite3.Connection, session: Session) -> None:
         "UPDATE sessions SET status = ?, outcome = ?, final_reply = ?, error = ?, "
         f"ended_at = ?, {totals} WHERE session_id = ?",
         (
-            session.status, session.outcome, session.final_reply, session.error,
-            _iso(session.ended_at), *_totals_row(session.totals), session.id,
+            session.status,
+            session.outcome,
+            session.final_reply,
+            session.error,
+            _iso(session.ended_at),
+            *_totals_row(session.totals),
+            session.id,
         ),
     )
 
@@ -557,9 +639,7 @@ class SqliteDreamRepository:
         return queued
 
     def queued(self, trader_id: str) -> Session | None:
-        found = self._sessions.select(
-            "WHERE trader_id = ? AND status = 'queued'", (trader_id,)
-        )
+        found = self._sessions.select("WHERE trader_id = ? AND status = 'queued'", (trader_id,))
         return found[0] if found else None
 
     def start(self, session_id: str, started_at: datetime) -> Session | None:
@@ -630,4 +710,4 @@ def _datetime_or_none(value: str | None) -> datetime | None:
 
 def _utc(value: datetime) -> str:
     """Fixed-width UTC, so stored times order correctly as text."""
-    return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    return value.astimezone(UTC).isoformat(timespec="microseconds")

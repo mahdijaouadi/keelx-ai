@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -17,7 +17,7 @@ def make_trader(world: World, trader_id: str = "swing") -> None:
 
 def at(hour: int, minute: int = 0) -> datetime:
     """A time on the FakeClock's day (2026-01-05, which starts at 14:30 UTC)."""
-    return datetime(2026, 1, 5, hour, minute, tzinfo=timezone.utc)
+    return datetime(2026, 1, 5, hour, minute, tzinfo=UTC)
 
 
 def test_a_time_alarm_fires_at_its_exact_time_and_wakes_its_trader(world: World) -> None:
@@ -110,7 +110,9 @@ def test_firings_and_nudges_in_one_wake_are_listed_oldest_first(world: World) ->
 
     [request] = world.harness.requests
     message = request.input_message
-    assert message.index("Early alarm") < message.index("Middle nudge") < message.index("Late alarm")
+    assert (
+        message.index("Early alarm") < message.index("Middle nudge") < message.index("Late alarm")
+    )
     assert "fired 2026-01-05 14:45 UTC (45 minutes ago)" in message
 
 

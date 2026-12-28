@@ -10,7 +10,10 @@ _TRADER_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
 
 # Names Windows refuses as file or folder names, whatever the extension.
 _WINDOWS_RESERVED = {
-    "con", "prn", "aux", "nul",
+    "con",
+    "prn",
+    "aux",
+    "nul",
     *(f"com{i}" for i in range(1, 10)),
     *(f"lpt{i}" for i in range(1, 10)),
 }

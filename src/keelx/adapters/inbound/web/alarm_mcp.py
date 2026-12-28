@@ -51,7 +51,9 @@ def build_alarm_mcp(core: Core) -> StreamableHTTPSessionManager:
     def set_time_alarm(
         fire_at: Annotated[
             datetime,
-            Field(description="When to wake you, ISO 8601 with offset, e.g. 2026-01-05T09:25:00-05:00"),
+            Field(
+                description="When to wake you, ISO 8601 with offset, e.g. 2026-01-05T09:25:00-05:00"
+            ),
         ],
         ctx: Context,
         note: Annotated[
@@ -60,9 +62,7 @@ def build_alarm_mcp(core: Core) -> StreamableHTTPSessionManager:
     ) -> dict[str, Any]:
         """Set a one-shot Alarm that wakes you at an exact date and time."""
         with _as_tool_errors():
-            alarm = core.alarms.set_time_alarm(
-                _trader_of(ctx), fire_at, note=note
-            )
+            alarm = core.alarms.set_time_alarm(_trader_of(ctx), fire_at, note=note)
         return _view(alarm)
 
     @server.tool()
@@ -71,8 +71,10 @@ def build_alarm_mcp(core: Core) -> StreamableHTTPSessionManager:
         level: Annotated[Decimal, Field(description="The price level, in dollars")],
         direction: Annotated[
             PriceDirection,
-            Field(description="up: fire when the price trades at or above the level; "
-                  "down: at or below it"),
+            Field(
+                description="up: fire when the price trades at or above the level; "
+                "down: at or below it"
+            ),
         ],
         ctx: Context,
         note: Annotated[

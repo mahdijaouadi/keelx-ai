@@ -27,8 +27,13 @@ def make_trader(world: World, trader_id: str = "swing", api_key: str = "K") -> N
 
 def order(order_id: str, created_at: datetime) -> Order:
     return Order(
-        id=order_id, symbol="AAPL", side="buy", type="market", status="filled",
-        created_at=created_at, qty=Decimal(1),
+        id=order_id,
+        symbol="AAPL",
+        side="buy",
+        type="market",
+        status="filled",
+        created_at=created_at,
+        qty=Decimal(1),
     )
 
 

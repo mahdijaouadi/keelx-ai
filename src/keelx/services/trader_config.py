@@ -33,12 +33,14 @@ def load_trader_config(folder: Path) -> TraderConfig:
     dream = data.get("dream", {})
     return TraderConfig(
         session_timeout=_minutes(
-            path, "harness.session_timeout_minutes",
+            path,
+            "harness.session_timeout_minutes",
             data.get("harness", {}).get("session_timeout_minutes"),
             DEFAULT_SESSION_TIMEOUT,
         ),
         price_check_interval=_minutes(
-            path, "price_check_interval_minutes",
+            path,
+            "price_check_interval_minutes",
             data.get("price_check_interval_minutes"),
             DEFAULT_PRICE_CHECK_INTERVAL,
         ),

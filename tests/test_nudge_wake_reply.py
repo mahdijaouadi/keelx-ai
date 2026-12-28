@@ -104,9 +104,11 @@ def test_the_wake_input_holds_the_persona_and_the_notes(world: World) -> None:
     world.core.runner.run_until_idle()
 
     message = world.harness.requests[0].input_message
-    assert message.index("I am a patient swing trader.") < message.index(
-        "Watching NVDA for a pullback."
-    ) < message.index("Hello")
+    assert (
+        message.index("I am a patient swing trader.")
+        < message.index("Watching NVDA for a pullback.")
+        < message.index("Hello")
+    )
 
 
 def test_traders_wake_independently(world: World) -> None:

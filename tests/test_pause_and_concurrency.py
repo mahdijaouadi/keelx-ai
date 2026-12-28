@@ -88,12 +88,14 @@ def test_at_most_the_limit_of_sessions_run_at_once_and_a_waiting_trader_starts_w
         gate.release()
         gate.release()
         wait_for(
-            lambda: all(
-                s.status == "finished"
-                for t in ("a", "b", "c")
-                for s in world.core.sessions.list_for_trader(t)
+            lambda: (
+                all(
+                    s.status == "finished"
+                    for t in ("a", "b", "c")
+                    for s in world.core.sessions.list_for_trader(t)
+                )
+                and world.harness.running_in_total == 0
             )
-            and world.harness.running_in_total == 0
         )
     finally:
         world.core.runner.stop()

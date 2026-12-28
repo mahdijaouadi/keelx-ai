@@ -83,8 +83,13 @@ def build_core(
     telemetry: Telemetry | None = None,
 ) -> Core:
     telemetry = telemetry or NoTelemetry()
-    for folder in (settings.data_dir, settings.traders_dir, settings.secrets_dir, settings.logs_dir,
-                   settings.backups_dir):
+    for folder in (
+        settings.data_dir,
+        settings.traders_dir,
+        settings.secrets_dir,
+        settings.logs_dir,
+        settings.backups_dir,
+    ):
         folder.mkdir(parents=True, exist_ok=True)
     store = SqliteStore.from_url(settings.resolved_database_url)
     secrets = FileSecretStore(settings.secrets_dir)
@@ -122,9 +127,7 @@ def build_core(
         nudges=NudgeService(store=store, clock=clock, traders=traders, runner=runner),
         sessions=SessionService(store=store, traders=traders),
         pauses=PauseService(store=store, traders=traders, runner=runner),
-        alarms=AlarmService(
-            store=store, clock=clock, traders=traders, on_change=scheduler.notify
-        ),
+        alarms=AlarmService(store=store, clock=clock, traders=traders, on_change=scheduler.notify),
         dreams=DreamService(store=store, clock=clock, traders=traders, runner=runner),
         scheduler=scheduler,
         watcher=Watcher(

@@ -1,0 +1,58 @@
+# Using keelx
+
+How to operate Traders through the HTTP API. Terms are defined in the [glossary](../GLOSSARY.md).
+
+## Creating a Trader
+
+```sh
+curl -X POST localhost:8000/traders -H 'content-type: application/json' \
+  -d '{"id": "swing", "alpaca_api_key": "PK...", "alpaca_secret_key": "..."}'
+```
+
+This builds `traders/swing/` from the template (`trader.toml`, `persona.md`, `notes.md`, `salient.md`, `wiki/index.md`, `dream.md`) and stores the Alpaca keys under `secrets/`, outside the Trader's folder. Edit the persona and settings as files. `GET /traders` and `GET /traders/{id}` never return credentials.
+
+## Nudging a Trader and reading its reply
+
+```sh
+curl -X POST localhost:8000/traders/swing/nudges -H 'content-type: application/json' \
+  -d '{"message": "How is the market looking?"}'      # 202 {"id": "<nudge id>"}
+curl localhost:8000/traders/swing/sessions           # the Trader's sessions, oldest first
+curl localhost:8000/sessions/<session id>            # status, outcome, final_reply, error, nudge_ids, totals
+```
+
+A Nudge wakes the Trader in a session of the `claude` command (installed and logged in on the same machine), run headless in the Trader's folder. A Trader runs one session at a time: Nudges sent during a session are delivered together in its next Wake. A session that fails or runs past `session_timeout_minutes` (in `trader.toml`) drops its batch, without retry; the failure is recorded on the session. Each session's transcript is kept twice, under `logs/<trader id>/sessions/<session id>/`: `raw.log` (the harness's own output) and `transcript.json` (the harness-independent keelx transcript).
+
+## Alarms
+
+A Trader schedules its own Wakes with time and price Alarms. keelx serves each Trader a Streamable HTTP MCP endpoint at `/traders/<id>/mcp`, and each session is configured with its own Trader's endpoint only. Its tools: `set_time_alarm` (exact date and time with a timezone offset, optional note), `set_price_alarm` (symbol, level, direction `up` or `down`, optional note), `list_alarms` and `cancel_alarm`. The endpoint only answers requests addressed to a loopback host or keelx's bind address.
+
+The Scheduler fires each Alarm once, at its exact time, as a Firing that carries that time. The Watcher checks each Trader's price Alarms against Alpaca's 5-minute IEX bars, every `price_check_interval_minutes` of its `trader.toml` and only while the market is open: the first bar since the Alarm's Checkpoint whose high (up) or low (down) reaches the level fires it, with that bar's time, so a cross that reverses between checks still fires. Firings join the Trader's pending batch with Nudges: one arriving during a session goes into the next Wake, whose reason lists each Firing and Nudge with its time and age. Alarms have no expiry, so stopping keelx loses nothing: at startup, before any Wake, it fires the time Alarms that came due meanwhile with their original times, and scans each price Alarm's bars from its Checkpoint (market open or not), firing with the crossing bar's time. Each Trader gets everything it missed in one Wake.
+
+```sh
+curl localhost:8000/traders/swing/alarms                      # active Alarms: time soonest first, then price
+curl -X DELETE localhost:8000/traders/swing/alarms/<alarm id>  # 204; 404 if not active
+```
+
+Sessions also list the `firing_ids` they delivered.
+
+## Pausing a Trader
+
+```sh
+curl -X POST localhost:8000/traders/swing/pause   # no new session starts; Nudges and Firings are held
+curl -X POST localhost:8000/traders/swing/resume  # everything held is delivered in one Wake
+```
+
+A session already running when a Trader is paused is left to finish. The pause survives a restart, and `GET /traders/{id}` shows `paused`. Across all Traders at most `KEELX_MAX_CONCURRENT_SESSIONS` sessions run at once; a Trader beyond the limit waits for a free slot, the one waiting longest first.
+
+## Dreams
+
+A Trader appends what it learns to its append-only `salient.md`; a Dream turns the new entries into its wiki, a graph of linked pages under `wiki/`, of which the Dream is the only writer. A Dream runs weekly at the `[dream]` `day` and `time` of `trader.toml` (in America/New_York), but only if the salient log has new entries since the last Dream; a Dream time missed while keelx was stopped is caught up once. You can also queue one at any time:
+
+```sh
+curl -X POST localhost:8000/traders/swing/dreams   # 202 {"id": "<session id>"}
+curl localhost:8000/sessions/<session id>          # kind "dream": queued, running, then finished
+```
+
+A Dream is a session of its Trader: it waits while a Wake runs, Wakes wait while it runs, it takes one of the `KEELX_MAX_CONCURRENT_SESSIONS` slots, and a paused Trader holds it. A Trader has at most one Dream queued; queuing again returns that one. Its first message holds `dream.md` (the Trader's own Dream instructions, from the template: the page conventions live there), the salient entries added since the last Dream, the paths of the keelx transcripts of the Wakes since then (the session may read `logs/<id>/sessions/`) and the orders and fills since then, from Alpaca. It gets no MCP server: it neither trades nor sets Alarms.
+
+Before a Dream, keelx copies `wiki/` to `backups/<id>/<session id>/`. If the Dream succeeds, the copy is deleted and the salient offset moves past the entries it read. If it fails, times out, or is cut off by a server stop (restored at the next start), the wiki is put back as it was and the offset stays, so the next Dream redoes the work. A copy that cannot be restored is kept there, and logged.

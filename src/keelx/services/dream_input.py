@@ -73,8 +73,10 @@ def _orders(orders: list[Order] | OrdersUnavailable) -> str:
 
 def _order(order: Order) -> str:
     size = (
-        f"{number(order.qty)} shares" if order.qty is not None
-        else f"{money(order.notional)} worth" if order.notional is not None
+        f"{number(order.qty)} shares"
+        if order.qty is not None
+        else f"{money(order.notional)} worth"
+        if order.notional is not None
         else "an unknown size"
     )
     prices = "".join(

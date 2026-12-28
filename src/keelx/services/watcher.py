@@ -26,7 +26,7 @@ from __future__ import annotations
 import logging
 import threading
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 from keelx.domain.alarm import Alarm, Firing
 from keelx.domain.market import MarketDay
@@ -162,7 +162,9 @@ class Watcher:
         except Exception:
             logger.exception(
                 "Could not fetch %s bars for Alarm %s of Trader %s",
-                price.symbol, alarm.id, alarm.trader_id,
+                price.symbol,
+                alarm.id,
+                alarm.trader_id,
             )
             return None
         for bar in bars:
@@ -183,11 +185,10 @@ class Watcher:
         return None
 
     def _market_open(self, credentials: AlpacaCredentials, now: datetime) -> bool:
-        today = now.astimezone(timezone.utc).date()
+        today = now.astimezone(UTC).date()
         if self._calendar is None or self._calendar[0] != today:
             days = self._market_data.calendar(
                 credentials, today - timedelta(days=1), today + timedelta(days=1)
             )
             self._calendar = (today, days)
         return any(day.is_open_at(now) for day in self._calendar[1])
-

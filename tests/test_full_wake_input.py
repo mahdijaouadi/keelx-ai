@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from keelx.domain.broker import Account, Position
@@ -50,7 +50,7 @@ def test_the_wake_input_holds_all_six_parts_in_order(world: World) -> None:
         ],
     )
     alarm = world.core.alarms.set_time_alarm(
-        "swing", datetime(2026, 1, 6, 15, 30, tzinfo=timezone.utc), note="Check the open"
+        "swing", datetime(2026, 1, 6, 15, 30, tzinfo=UTC), note="Check the open"
     )
     world.core.nudges.nudge("swing", "How is the market looking?")
 
@@ -108,7 +108,6 @@ def test_a_trader_still_wakes_when_the_broker_cannot_be_reached(world: World) ->
     assert "Hello" in request.input_message
     [session] = world.core.sessions.list_for_trader("swing")
     assert session.outcome == "succeeded"
-
 
 
 def test_each_session_gets_the_alpaca_mcp_with_its_own_traders_keys_only(world: World) -> None:
