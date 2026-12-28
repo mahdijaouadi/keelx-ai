@@ -6,11 +6,10 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from keelx.domain.trader import AlpacaCredentials
-
 
 # Every Trader trades on a paper account.
 PAPER_URL = "https://paper-api.alpaca.markets"
@@ -51,8 +50,8 @@ def alpaca_get(
 
 def timestamp(raw: str) -> datetime:
     # Alpaca may give nanoseconds; Python keeps the first six digits.
-    return datetime.fromisoformat(raw).astimezone(timezone.utc)
+    return datetime.fromisoformat(raw).astimezone(UTC)
 
 
 def iso(moment: datetime) -> str:
-    return moment.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")

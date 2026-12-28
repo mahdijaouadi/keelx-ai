@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from keelx.domain.alarm import (
@@ -55,7 +55,7 @@ class AlarmService:
             trader_id=trader_id,
             kind="time",
             # Kept in UTC, the same whichever offset the Trader gave.
-            fire_at=fire_at.astimezone(timezone.utc),
+            fire_at=fire_at.astimezone(UTC),
             note=(note or "").strip() or None,
             created_at=now,
         )

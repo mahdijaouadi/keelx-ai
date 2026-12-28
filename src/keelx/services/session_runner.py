@@ -127,7 +127,9 @@ class SessionRunner:
             "The server stopped while this session was running", self._clock.now()
         ):
             logger.warning(
-                "Session %s of Trader %s was cut off by a server stop", session.id, session.trader_id
+                "Session %s of Trader %s was cut off by a server stop",
+                session.id,
+                session.trader_id,
             )
             if session.kind == "dream":
                 self._dreams.restore(session)
@@ -162,7 +164,9 @@ class SessionRunner:
                 continue
             for session in claimed:
                 threading.Thread(
-                    target=self._run, args=(session,), name=f"keelx-session-{session[0].id}",
+                    target=self._run,
+                    args=(session,),
+                    name=f"keelx-session-{session[0].id}",
                     daemon=True,
                 ).start()
 
@@ -237,8 +241,12 @@ class SessionRunner:
             logger.warning(
                 "Session %s of Trader %s %s; its batch of %d Nudge(s) and %d Firing(s) "
                 "is dropped: %s",
-                session.id, session.trader_id, finished.outcome,
-                len(batch.nudges), len(batch.firings), finished.error,
+                session.id,
+                session.trader_id,
+                finished.outcome,
+                len(batch.nudges),
+                len(batch.firings),
+                finished.error,
             )
         return finished
 
@@ -246,7 +254,9 @@ class SessionRunner:
         try:
             prepared = self._dreams.prepare(session)
         except Exception as exc:
-            logger.exception("Could not prepare Dream %s of Trader %s", session.id, session.trader_id)
+            logger.exception(
+                "Could not prepare Dream %s of Trader %s", session.id, session.trader_id
+            )
             failed = self._with_totals(
                 self._ended(replace(session, outcome="failed", error=_error(exc))),
                 Transcript(input=""),
@@ -273,7 +283,10 @@ class SessionRunner:
         if finished.outcome != "succeeded":
             logger.warning(
                 "Dream %s of Trader %s %s; its wiki is restored: %s",
-                session.id, session.trader_id, finished.outcome, finished.error,
+                session.id,
+                session.trader_id,
+                finished.outcome,
+                finished.error,
             )
         return finished
 
@@ -299,9 +312,7 @@ class SessionRunner:
         return self._with_totals(finished, transcript)
 
     def _with_totals(self, finished: Session, transcript: Transcript) -> Session:
-        return replace(
-            finished, totals=SessionTotals.of(transcript, trades=self._trades(finished))
-        )
+        return replace(finished, totals=SessionTotals.of(transcript, trades=self._trades(finished)))
 
     def _trades(self, session: Session) -> int | None:
         """How many orders were created in the Trader's account while the
@@ -315,7 +326,9 @@ class SessionRunner:
         except Exception:  # A Broker outage must not lose the session's outcome.
             logger.warning(
                 "Could not count the trades of session %s of Trader %s",
-                session.id, session.trader_id, exc_info=True,
+                session.id,
+                session.trader_id,
+                exc_info=True,
             )
             return None
 
@@ -372,13 +385,13 @@ class SessionRunner:
         if credentials is None:
             return BrokerageUnavailable("no Alpaca keys are stored for you")
         try:
-            return Brokerage(
-                self._broker.account(credentials), self._broker.positions(credentials)
-            )
+            return Brokerage(self._broker.account(credentials), self._broker.positions(credentials))
         except Exception as exc:  # A Broker outage must not stop the Wake.
             logger.warning(
                 "Could not read the account of Trader %s for session %s",
-                session.trader_id, session.id, exc_info=True,
+                session.trader_id,
+                session.id,
+                exc_info=True,
             )
             return BrokerageUnavailable(f"the broker could not be reached ({type(exc).__name__})")
 
@@ -389,7 +402,6 @@ class SessionRunner:
             )
         except Exception:  # Losing a transcript must not lose the session's outcome.
             logger.exception("Could not save the transcripts of session %s", session.id)
-
 
 
 def _error(exc: Exception) -> str:

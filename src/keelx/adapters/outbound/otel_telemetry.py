@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from opentelemetry import trace
 from opentelemetry.context import Context
@@ -57,7 +57,8 @@ class OtelTelemetry:
         self, session: Session, batch: WakeBatch | None
     ) -> Iterator[Callable[[Session], None]]:
         ids: dict[str, AttributeValue] = {
-            "trader_id": session.trader_id, "session_id": session.id,
+            "trader_id": session.trader_id,
+            "session_id": session.id,
         }
         wake = None
         parent = Context()  # Each Wake or Dream is its own trace.
@@ -103,15 +104,17 @@ class OtelTelemetry:
         totals = session.totals
         if totals is None:
             return
-        span.set_attributes({
-            "input_tokens": totals.input_tokens,
-            "output_tokens": totals.output_tokens,
-            "cache_write_tokens": totals.cache_write_tokens,
-            "cache_read_tokens": totals.cache_read_tokens,
-            "turns": totals.turns,
-            "tool_calls": totals.tool_calls,
-            "skills": list(totals.skills),
-        })
+        span.set_attributes(
+            {
+                "input_tokens": totals.input_tokens,
+                "output_tokens": totals.output_tokens,
+                "cache_write_tokens": totals.cache_write_tokens,
+                "cache_read_tokens": totals.cache_read_tokens,
+                "turns": totals.turns,
+                "tool_calls": totals.tool_calls,
+                "skills": list(totals.skills),
+            }
+        )
         if totals.trades is not None:  # Unknown when the Broker could not tell.
             span.set_attribute("trades", totals.trades)
 
@@ -119,7 +122,7 @@ class OtelTelemetry:
         self._tracer_provider.shutdown()
 
 
-_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def _ns(moment: datetime) -> int:

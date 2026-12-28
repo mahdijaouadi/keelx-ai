@@ -72,9 +72,7 @@ def _brokerage(brokerage: Brokerage | BrokerageUnavailable) -> str:
     if isinstance(brokerage, BrokerageUnavailable):
         return f"# Your account\n\nUnavailable: {brokerage.reason}"
     account = brokerage.account
-    positions = (
-        "\n".join(_position(p) for p in brokerage.positions) or "No open positions."
-    )
+    positions = "\n".join(_position(p) for p in brokerage.positions) or "No open positions."
     return (
         "# Your account\n\n"
         f"Equity {_money(account.equity)}, cash {_money(account.cash)}, "

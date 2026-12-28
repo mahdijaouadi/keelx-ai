@@ -7,7 +7,7 @@ FakeClock moves forward.
 from __future__ import annotations
 
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from fastapi.testclient import TestClient
@@ -24,7 +24,7 @@ def make_trader(world: World, trader_id: str = "swing") -> None:
 
 def at(hour: int, minute: int = 0, day: int = 5) -> datetime:
     """A time in January 2026. The FakeClock starts at the open of Monday the 5th, 14:30 UTC."""
-    return datetime(2026, 1, day, hour, minute, tzinfo=timezone.utc)
+    return datetime(2026, 1, day, hour, minute, tzinfo=UTC)
 
 
 def restart_at(world: World, moment: datetime) -> None:
@@ -70,7 +70,9 @@ def test_each_trader_receives_all_its_missed_firings_in_one_wake(world: World) -
     world.core.alarms.set_price_alarm("swing", "AAPL", Decimal("200"), "up", note="Swing AAPL")
     world.core.alarms.set_price_alarm("swing", "MSFT", Decimal("400"), "down", note="Swing MSFT")
     world.core.alarms.set_time_alarm("intraday", at(16), note="Intraday time")
-    world.core.alarms.set_price_alarm("intraday", "TSLA", Decimal("500"), "up", note="Intraday TSLA")
+    world.core.alarms.set_price_alarm(
+        "intraday", "TSLA", Decimal("500"), "up", note="Intraday TSLA"
+    )
     world.market_data.script_bar("AAPL", at(15, 30), high="201", low="199")
     world.market_data.script_bar("MSFT", at(17, 0), high="401", low="399")
     world.market_data.script_bar("TSLA", at(19, 0), high="505", low="499")
@@ -126,6 +128,7 @@ def test_a_market_data_outage_at_startup_delays_neither_alarms_nor_the_next_scan
     world.core.runner.run_until_idle()
     assert "fired 2026-01-05 15:30 UTC" in world.harness.requests[-1].input_message
 
+
 def test_the_server_delivers_each_traders_missed_firings_in_one_wake_at_startup(
     world: World,
 ) -> None:
@@ -137,9 +140,7 @@ def test_the_server_delivers_each_traders_missed_firings_in_one_wake_at_startup(
 
     with TestClient(create_app(world.restart)):
         deadline = time.monotonic() + 5
-        while not any(
-            s.status == "finished" for s in world.core.sessions.list_for_trader("swing")
-        ):
+        while not any(s.status == "finished" for s in world.core.sessions.list_for_trader("swing")):
             assert time.monotonic() < deadline, "no Wake finished"
             time.sleep(0.01)
 

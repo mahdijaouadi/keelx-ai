@@ -83,9 +83,7 @@ class TraderView(BaseModel):
     @classmethod
     def of(cls, trader: Trader, core: Core) -> TraderView:
         folder = str(core.traders.folder_of(trader.id))
-        return cls(
-            id=trader.id, created_at=trader.created_at, folder=folder, paused=trader.paused
-        )
+        return cls(id=trader.id, created_at=trader.created_at, folder=folder, paused=trader.paused)
 
 
 class NudgeRequest(BaseModel):
@@ -234,9 +232,7 @@ def create_app(core_factory: Callable[[], Core] = build_production_core) -> Fast
                     core.dreams.start()
                     try:
                         async with alarm_mcp.run():
-                            logger.info(
-                                "keelx started with data folder %s", core.settings.data_dir
-                            )
+                            logger.info("keelx started with data folder %s", core.settings.data_dir)
                             yield
                     finally:
                         core.dreams.stop()

@@ -190,9 +190,7 @@ class Broker(Protocol):
         """The open positions, by symbol."""
         ...
 
-    def orders(
-        self, credentials: AlpacaCredentials, start: datetime, end: datetime
-    ) -> list[Order]:
+    def orders(self, credentials: AlpacaCredentials, start: datetime, end: datetime) -> list[Order]:
         """Every order created at `start` or later and before `end`, oldest first,
         whatever its status."""
         ...

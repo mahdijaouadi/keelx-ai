@@ -9,7 +9,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from keelx.domain.broker import Account, Order, Position
@@ -24,7 +24,7 @@ class FakeClock:
     """A clock the test controls and advances."""
 
     def __init__(self, now: datetime | None = None) -> None:
-        self._now = now or datetime(2026, 1, 5, 14, 30, tzinfo=timezone.utc)
+        self._now = now or datetime(2026, 1, 5, 14, 30, tzinfo=UTC)
 
     def now(self) -> datetime:
         return self._now
@@ -78,9 +78,7 @@ class FakeBroker:
     def positions(self, credentials: AlpacaCredentials) -> list[Position]:
         return list(self._scripted(credentials).positions)
 
-    def orders(
-        self, credentials: AlpacaCredentials, start: datetime, end: datetime
-    ) -> list[Order]:
+    def orders(self, credentials: AlpacaCredentials, start: datetime, end: datetime) -> list[Order]:
         orders = self._scripted(credentials).orders
         return sorted(
             (o for o in orders if start <= o.created_at < end), key=lambda o: o.created_at
@@ -91,8 +89,8 @@ def regular_day(day: date) -> MarketDay:
     """A full winter session: 09:30 to 16:00 in New York, 14:30 to 21:00 UTC."""
     return MarketDay(
         date=day,
-        open=datetime(day.year, day.month, day.day, 14, 30, tzinfo=timezone.utc),
-        close=datetime(day.year, day.month, day.day, 21, 0, tzinfo=timezone.utc),
+        open=datetime(day.year, day.month, day.day, 14, 30, tzinfo=UTC),
+        close=datetime(day.year, day.month, day.day, 21, 0, tzinfo=UTC),
     )
 
 
@@ -143,7 +141,6 @@ class FakeMarketData:
         if self.error is not None:
             raise self.error
         return [d for d in self.days if start <= d.date <= end]
-
 
 
 @dataclass

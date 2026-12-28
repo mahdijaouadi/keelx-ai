@@ -53,7 +53,10 @@ class AlpacaMarketData:
             if page_token:
                 query["page_token"] = page_token
             data = alpaca_get(
-                self._data_url, credentials, f"/v2/stocks/{symbol}/bars", query,
+                self._data_url,
+                credentials,
+                f"/v2/stocks/{symbol}/bars",
+                query,
                 timeout=self._timeout,
             )
             bars += [
@@ -75,7 +78,9 @@ class AlpacaMarketData:
 
     def calendar(self, credentials: AlpacaCredentials, start: date, end: date) -> list[MarketDay]:
         days = alpaca_get(
-            self._trading_url, credentials, "/v2/calendar",
+            self._trading_url,
+            credentials,
+            "/v2/calendar",
             {"start": start.isoformat(), "end": end.isoformat()},
             timeout=self._timeout,
         )

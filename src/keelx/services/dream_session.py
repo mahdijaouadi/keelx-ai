@@ -106,7 +106,9 @@ class DreamSessions:
         except Exception:
             logger.exception(
                 "Could not restore the wiki of Trader %s after Dream %s: the copy is kept in %s",
-                session.trader_id, session.id, backup,
+                session.trader_id,
+                session.id,
+                backup,
             )
             return
         self._discard(session)
@@ -163,7 +165,9 @@ class DreamSessions:
         except Exception as exc:  # A Broker outage must not stop the Dream.
             logger.warning(
                 "Could not read the orders of Trader %s for Dream %s",
-                session.trader_id, session.id, exc_info=True,
+                session.trader_id,
+                session.id,
+                exc_info=True,
             )
             return OrdersUnavailable(f"the broker could not be reached ({type(exc).__name__})")
 

@@ -17,9 +17,7 @@ from .conftest import World
 
 
 def test_creating_a_trader_builds_its_folder_from_the_template(world: World) -> None:
-    trader = world.core.traders.create_trader(
-        "swing", AlpacaCredentials("PKTESTKEY", "sekret")
-    )
+    trader = world.core.traders.create_trader("swing", AlpacaCredentials("PKTESTKEY", "sekret"))
 
     folder = world.settings.data_dir / "traders" / "swing"
     assert world.core.traders.folder_of(trader.id) == folder
@@ -35,9 +33,7 @@ def test_creating_a_trader_builds_its_folder_from_the_template(world: World) -> 
 
 
 def test_a_created_trader_is_stored_and_survives_a_restart(world: World) -> None:
-    created = world.core.traders.create_trader(
-        "swing", AlpacaCredentials("PKTESTKEY", "sekret")
-    )
+    created = world.core.traders.create_trader("swing", AlpacaCredentials("PKTESTKEY", "sekret"))
 
     core = world.restart()
 
@@ -68,17 +64,16 @@ def test_alpaca_keys_are_stored_outside_the_trader_folder(world: World) -> None:
         if path.is_file():
             text = path.read_text(encoding="utf-8")
             assert "PKTESTKEY" not in text and "sekret-value" not in text, path
-    assert world.core.secrets.load_alpaca("swing") == AlpacaCredentials(
-        "PKTESTKEY", "sekret-value"
+    assert world.core.secrets.load_alpaca("swing") == AlpacaCredentials("PKTESTKEY", "sekret-value")
+    assert (
+        world.settings.secrets_dir.resolve()
+        not in world.core.traders.folder_of(trader.id).resolve().parents
     )
-    assert world.settings.secrets_dir.resolve() not in world.core.traders.folder_of(trader.id).resolve().parents
 
 
 def test_traders_returned_by_the_core_never_carry_credentials(world: World) -> None:
     traders = world.core.traders
-    created = traders.create_trader(
-        "swing", AlpacaCredentials("PKTESTKEY", "sekret-value")
-    )
+    created = traders.create_trader("swing", AlpacaCredentials("PKTESTKEY", "sekret-value"))
 
     for trader in [created, traders.get_trader("swing"), *traders.list_traders()]:
         dumped = repr(trader) + repr(vars(trader))
@@ -109,9 +104,7 @@ def test_trader_ids_must_be_safe_folder_names_on_every_os(world: World, bad_id: 
 
 
 def test_the_default_persona_sets_the_memory_rules(world: World) -> None:
-    trader = world.core.traders.create_trader(
-        "swing", AlpacaCredentials("K", "S")
-    )
+    trader = world.core.traders.create_trader("swing", AlpacaCredentials("K", "S"))
 
     persona = (world.core.traders.folder_of(trader.id) / "persona.md").read_text(encoding="utf-8")
     assert "Keep it current" in persona  # notes.md

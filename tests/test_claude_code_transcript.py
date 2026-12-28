@@ -15,8 +15,12 @@ STREAM = [
         "message": {
             "content": [
                 {"type": "text", "text": "Let me check my notes."},
-                {"type": "tool_use", "id": "toolu_1", "name": "Read",
-                 "input": {"file_path": "notes.md"}},
+                {
+                    "type": "tool_use",
+                    "id": "toolu_1",
+                    "name": "Read",
+                    "input": {"file_path": "notes.md"},
+                },
             ]
         },
     },
@@ -25,10 +29,17 @@ STREAM = [
         "type": "user",
         "message": {
             "content": [
-                {"type": "tool_result", "tool_use_id": "toolu_1",
-                 "content": [{"type": "text", "text": "# Notes"}]},
-                {"type": "tool_result", "tool_use_id": "toolu_2", "content": "denied",
-                 "is_error": True},
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "toolu_1",
+                    "content": [{"type": "text", "text": "# Notes"}],
+                },
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "toolu_2",
+                    "content": "denied",
+                    "is_error": True,
+                },
             ]
         },
     },
@@ -84,10 +95,18 @@ def test_a_skill_tool_call_names_the_skill_it_loaded() -> None:
             "type": "assistant",
             "message": {
                 "content": [
-                    {"type": "tool_use", "id": "toolu_1", "name": "Skill",
-                     "input": {"skill": "breakout-scan"}},
-                    {"type": "tool_use", "id": "toolu_2", "name": "Read",
-                     "input": {"file_path": "SKILL.md"}},
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_1",
+                        "name": "Skill",
+                        "input": {"skill": "breakout-scan"},
+                    },
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_2",
+                        "name": "Read",
+                        "input": {"file_path": "SKILL.md"},
+                    },
                 ]
             },
         }

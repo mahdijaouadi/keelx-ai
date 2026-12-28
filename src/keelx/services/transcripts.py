@@ -11,8 +11,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from keelx.domain.transcript import Transcript
 from keelx.domain.trader import validate_trader_id
+from keelx.domain.transcript import Transcript
 
 RAW = "raw.log"
 NORMALIZED = "transcript.json"

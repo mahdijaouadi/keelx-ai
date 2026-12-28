@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
+
 @dataclass(frozen=True)
 class Bar:
     """A 5-minute bar, timestamped with its start: it covers [time, time + 5 minutes)."""

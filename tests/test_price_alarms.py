@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -22,7 +22,7 @@ def make_trader(world: World, trader_id: str = "swing") -> None:
 
 def at(hour: int, minute: int = 0, day: int = 5) -> datetime:
     """A time in January 2026. The FakeClock starts at the open of Monday the 5th, 14:30 UTC."""
-    return datetime(2026, 1, day, hour, minute, tzinfo=timezone.utc)
+    return datetime(2026, 1, day, hour, minute, tzinfo=UTC)
 
 
 def check_prices_every(world: World, trader_id: str, minutes: int) -> None:
@@ -159,7 +159,9 @@ def test_checkpoints_advance_so_the_same_bars_are_not_rescanned(world: World) ->
 
     # Each scan starts at the last bar the previous one saw, which may have been in progress.
     assert [(c.start, c.end) for c in world.market_data.bars_calls] == [
-        (at(14, 32), at(14, 32)), (at(14, 32), at(14, 42)), (at(14, 40), at(14, 50)),
+        (at(14, 32), at(14, 32)),
+        (at(14, 32), at(14, 42)),
+        (at(14, 40), at(14, 50)),
     ]
     assert [a.id for a in world.core.alarms.list_alarms("swing")] == [alarm.id]
 
@@ -280,7 +282,10 @@ def test_an_invalid_price_alarm_is_refused(
     make_trader(world)
     with pytest.raises(InvalidAlarm):
         world.core.alarms.set_price_alarm(
-            "swing", symbol, level, direction  # type: ignore[arg-type]
+            "swing",
+            symbol,
+            level,
+            direction,  # type: ignore[arg-type]
         )
     assert world.core.alarms.list_alarms("swing") == []
 
