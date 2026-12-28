@@ -23,6 +23,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from pydantic import BaseModel, SecretStr
 
 from keelx.adapters.inbound.web.alarm_mcp import alarm_mcp_route, build_alarm_mcp
+from keelx.adapters.inbound.web.request_guard import RequestGuard
 from keelx.adapters.outbound.alpaca_broker import AlpacaBroker
 from keelx.adapters.outbound.alpaca_market_data import AlpacaMarketData
 from keelx.adapters.outbound.claude_code_harness import ClaudeCodeHarness
@@ -245,6 +246,7 @@ def create_app(core_factory: Callable[[], Core] = build_production_core) -> Fast
             core.telemetry.shutdown()  # Sends what is still buffered.
 
     app = FastAPI(title="keelx", lifespan=lifespan)
+    app.add_middleware(RequestGuard)
     app.router.routes.append(alarm_mcp_route(alarm_mcp_manager))
 
     @app.exception_handler(RequestValidationError)

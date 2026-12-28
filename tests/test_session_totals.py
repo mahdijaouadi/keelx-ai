@@ -178,7 +178,7 @@ def test_the_sessions_api_returns_the_totals(world: World) -> None:
         during=take_ninety_seconds,
     )
 
-    with TestClient(create_app(lambda: world.core)) as client:
+    with TestClient(create_app(lambda: world.core), base_url="http://127.0.0.1:8000") as client:
         # The test drives the runner itself, on its own thread.
         world.core.runner.stop()
         world.core.nudges.nudge("swing", "Trade?")

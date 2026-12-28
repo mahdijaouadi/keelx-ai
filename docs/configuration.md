@@ -28,4 +28,13 @@ Sessions reach their Alarm MCP endpoint at `http://<bind address>:<port>` (loopb
 
 keelx refuses to start with more than one worker (`--workers` or `WEB_CONCURRENCY`): a second worker would fire every Alarm twice ([ADR 0002](adr/0002-one-in-process-server-with-a-single-worker.md)).
 
-v1 has no authentication: keep the bind address on localhost.
+## Which requests keelx accepts
+
+v1 has no authentication: keep the bind address on localhost. Any program that can reach keelx's port can use its API.
+
+A web page open in your browser can reach localhost too, so keelx refuses the requests such a page could forge:
+
+- The `Host` must be a loopback name (`127.0.0.1`, `localhost` or `[::1]`) or the bind address; otherwise the answer is 421. With `0.0.0.0` or `::`, any IP address is accepted too, but no other name: to reach keelx by a host name, set `KEELX_BIND_ADDRESS` to it.
+- An `Origin`, which browsers send, must be keelx's own address; otherwise the answer is 403. A page served from another port of the same machine is refused.
+
+Neither affects `curl` or a Trader's sessions.

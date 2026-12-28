@@ -4,9 +4,9 @@ One MCP server serves every Trader. Each tool takes its Trader from the URL of
 the request, so a session given only its own Trader's endpoint can only see
 and change that Trader's Alarms. The tools call the same AlarmService as the
 HTTP API. v1 has no token: isolation relies on each session being given only
-its own endpoint, and on keelx listening on localhost. The endpoint also
-refuses requests whose Host is neither a loopback address nor the bind address
-(DNS rebinding).
+its own endpoint, and on keelx listening on localhost. On top of the guard in
+front of every route (`request_guard`), the endpoint refuses any Origin and any
+Host that is neither a loopback address nor the bind address.
 """
 
 from __future__ import annotations
@@ -25,12 +25,11 @@ from pydantic import Field
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
+from keelx.adapters.inbound.web.request_guard import LOOPBACK_HOSTS, bind_host
 from keelx.core import Core
 from keelx.domain.alarm import Alarm, AlarmNotFound, InvalidAlarm, PriceDirection
 from keelx.domain.trader import InvalidTraderId, TraderNotFound
 from keelx.services.session_runner import alarm_mcp_path
-
-_LOOPBACK_HOSTS = ["127.0.0.1", "127.0.0.1:*", "localhost", "localhost:*", "[::1]", "[::1]:*"]
 
 _DOMAIN_ERRORS = (AlarmNotFound, InvalidAlarm, InvalidTraderId, TraderNotFound)
 
@@ -45,7 +44,7 @@ INSTRUCTIONS = (
 def build_alarm_mcp(core: Core) -> StreamableHTTPSessionManager:
     """The MCP server's session manager, to run for the app's lifetime."""
     server = MCPServer("keelx", instructions=INSTRUCTIONS)
-    bind_host = core.settings.server_url.removeprefix("http://").rsplit(":", 1)[0]
+    hosts = {*LOOPBACK_HOSTS, bind_host(core.settings)}
 
     @server.tool()
     def set_time_alarm(
@@ -113,7 +112,7 @@ def build_alarm_mcp(core: Core) -> StreamableHTTPSessionManager:
         json_response=True,
         transport_security=TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
-            allowed_hosts=sorted({*_LOOPBACK_HOSTS, bind_host, f"{bind_host}:*"}),
+            allowed_hosts=sorted(hosts | {f"{host}:*" for host in hosts}),
             allowed_origins=[],
         ),
     )

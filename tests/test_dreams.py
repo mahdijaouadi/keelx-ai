@@ -348,7 +348,7 @@ def test_a_trader_has_at_most_one_dream_queued(world: World) -> None:
 
 @pytest.fixture
 def client(world: World) -> Iterator[TestClient]:
-    with TestClient(create_app(lambda: world.core)) as client:
+    with TestClient(create_app(lambda: world.core), base_url="http://127.0.0.1:8000") as client:
         yield client
 
 
